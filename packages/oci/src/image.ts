@@ -339,7 +339,8 @@ async function resolveBase(
         platformMatches(descriptor.platform, platform)
       );
       if (!entry) {
-        throw new Error(
+        throw new WebdaError.CodeError(
+          "OCI_ERROR",
           `Base image ${formatImageReference(base)} has no ${formatPlatform(platform)} image, available: ${(
             top.json as ImageIndex
           ).manifests
@@ -353,7 +354,8 @@ async function resolveBase(
     }
   } else {
     if (platforms.length > 1) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "OCI_ERROR",
         `Base image ${formatImageReference(base)} is a single platform image, cannot build ${platforms.map(formatPlatform).join(", ")}`
       );
     }

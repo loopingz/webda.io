@@ -243,6 +243,9 @@ importers:
       sinon:
         specifier: ^22.1.0
         version: 22.1.0
+      skott:
+        specifier: ^0.35.12
+        version: 0.35.12(supports-color@8.1.1)
       typescript:
         specifier: ^6.0.2
         version: 6.0.3

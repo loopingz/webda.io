@@ -611,11 +611,20 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
       new ClientCertificateFilter("Certs", <any>new ServiceParameters().load({ paths: ["^/a"] })),
       { paths: ["^/a"] }
     );
-    assert.deepStrictEqual(certificates["patterns"], [/^\/a/]);
+    assert.deepStrictEqual(
+      certificates["patterns"]?.map(p => p.source),
+      ["^/a"]
+    );
     await this.change("Certs", { paths: ["^/b"] });
-    assert.deepStrictEqual(certificates["patterns"], [/^\/b/]);
+    assert.deepStrictEqual(
+      certificates["patterns"]?.map(p => p.source),
+      ["^/b"]
+    );
     assert.match((await this.change("Certs", { paths: ["("] })).join(), /Certs refuses/);
-    assert.deepStrictEqual(certificates["patterns"], [/^\/b/]);
+    assert.deepStrictEqual(
+      certificates["patterns"]?.map(p => p.source),
+      ["^/b"]
+    );
 
     await this.add("Logs", new LoggerService("Logs", <any>new ServiceParameters().load({})), {});
     await this.change("Logs", { redaction: false });

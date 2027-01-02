@@ -1,4 +1,5 @@
 import {
+  WebdaError,
   AlreadyExistsError,
   MemoryRepository,
   StoreNotFoundError,
@@ -99,7 +100,10 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   protected get client(): SQLClient {
     const client = typeof this.clientSource === "function" ? this.clientSource() : this.clientSource;
     if (!client) {
-      throw new Error(`No SQL client for table ${this.table}: the store is not initialized`);
+      throw new WebdaError.CodeError(
+        "SQL_ERROR",
+        `No SQL client for table ${this.table}: the store is not initialized`
+      );
     }
     return client;
   }

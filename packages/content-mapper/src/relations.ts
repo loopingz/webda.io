@@ -11,7 +11,7 @@ import type { Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { SymbolFlags } from "typescript/sync";
 import type { AnalysisContext } from "./plan.ts";
-import { packageOf } from "./module-discovery.ts";
+import { packageOf } from "./package-of.ts";
 
 /**
  * Delete policies a relation can declare with `@OnDelete <POLICY>`

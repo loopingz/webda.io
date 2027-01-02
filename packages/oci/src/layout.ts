@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { createHash, randomUUID } from "node:crypto";
 import {
   createReadStream,
@@ -75,7 +76,7 @@ export class ImageLayout {
   blobPath(digest: string): string {
     const [algorithm, hex] = digest.split(":");
     if (algorithm !== "sha256" || !/^[a-f0-9]{64}$/.test(hex ?? "")) {
-      throw new Error(`Unsupported digest '${digest}'`);
+      throw new WebdaError.CodeError("OCI_ERROR", `Unsupported digest '${digest}'`);
     }
     return join(this.path, "blobs", algorithm, hex);
   }
@@ -180,7 +181,7 @@ export class ImageLayout {
       );
       const digest = `sha256:${hash.digest("hex")}`;
       if (expected && digest !== expected) {
-        throw new Error(`Digest mismatch: expected ${expected}, got ${digest}`);
+        throw new WebdaError.CodeError("OCI_ERROR", `Digest mismatch: expected ${expected}, got ${digest}`);
       }
       renameSync(temporary, this.blobPath(digest));
       return { digest, size };

@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 /**
  * The authoring API of `.flow.ts` files
  *
@@ -20,7 +21,7 @@ const NOT_EXECUTABLE = "Flows run through WorkflowService";
  * @returns never
  */
 function notExecutable(): never {
-  throw new Error(NOT_EXECUTABLE);
+  throw new WebdaError.CodeError("WORKFLOW_ERROR", NOT_EXECUTABLE);
 }
 
 declare global {

@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { platform } from "node:os";
@@ -220,7 +221,7 @@ export function browserOpenCommand(url: string, os: string = platform()): { comm
   if (os === "win32") {
     const target = new URL(url);
     if (target.protocol !== "http:" && target.protocol !== "https:") {
-      throw new Error("The debug browser URL must use HTTP or HTTPS");
+      throw new WebdaError.CodeError("DEBUG_ERROR", "The debug browser URL must use HTTP or HTTPS");
     }
     return { command: "explorer.exe", args: [target.href] };
   }

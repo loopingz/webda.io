@@ -1,4 +1,4 @@
-import { callOperation, OperationContext, useApplication, useDynamicService } from "@webda/core";
+import { WebdaError, callOperation, OperationContext, useApplication, useDynamicService } from "@webda/core";
 import {
   ConsoleLogger,
   MemoryLogger,
@@ -168,7 +168,10 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
   async launchAction(action: AsyncAction, info: JobInfo): Promise<ServiceAction> {
     if (!(action instanceof AsyncWebdaAction || action instanceof AsyncOperationAction)) {
       this.log("ERROR", "Can only handle AsyncWebdaAction or AsyncOperationAction got", action.constructor.name);
-      throw new Error("Can only handle AsyncWebdaAction or AsyncOperationAction got " + action.constructor.name);
+      throw new WebdaError.CodeError(
+        "ASYNC_ERROR",
+        "Can only handle AsyncWebdaAction or AsyncOperationAction got " + action.constructor.name
+      );
     }
 
     // Launch within current process
@@ -189,12 +192,13 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
         );
         let results: any;
         if (action instanceof AsyncWebdaAction) {
-          if (!action.serviceName || !action.method) throw new Error("Action service and method are required");
+          if (!action.serviceName || !action.method)
+            throw new WebdaError.CodeError("ASYNC_ERROR", "Action service and method are required");
           const service = useDynamicService(action.serviceName);
-          if (!service) throw new Error(`Service ${action.serviceName} was not found`);
+          if (!service) throw new WebdaError.CodeError("ASYNC_ERROR", `Service ${action.serviceName} was not found`);
           results = await (service as any)[action.method](...(action.arguments || []));
         } else {
-          if (!action.operationId) throw new Error("Operation id is required");
+          if (!action.operationId) throw new WebdaError.CodeError("ASYNC_ERROR", "Operation id is required");
           const ctx = this.getOperationContext(action.context, action.system);
           await checkActionUser(ctx);
           await callOperation(ctx, action.operationId);

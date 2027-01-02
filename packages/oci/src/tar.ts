@@ -169,17 +169,17 @@ export function withDirectories(entries: TarEntry[], directoryMode: number = 0o7
   const byPath = new Map<string, TarEntry>();
   for (const entry of entries) {
     if (entry.path.includes("\0") || entry.path.includes("\\")) {
-      throw new Error(`Unsafe archive path '${entry.path}'`);
+      throw new WebdaError.CodeError("OCI_ERROR", `Unsafe archive path '${entry.path}'`);
     }
     const path = trimSlashes(entry.path);
     if (!path) {
       continue;
     }
     if (path.split("/").includes("..")) {
-      throw new Error(`Unsafe archive path '${entry.path}'`);
+      throw new WebdaError.CodeError("OCI_ERROR", `Unsafe archive path '${entry.path}'`);
     }
     if (byPath.has(path)) {
-      throw new Error(`Duplicate entry '${path}' in the archive`);
+      throw new WebdaError.CodeError("OCI_ERROR", `Duplicate entry '${path}' in the archive`);
     }
     byPath.set(path, { ...entry, path });
     const parts = path.split("/");
@@ -234,12 +234,12 @@ export async function* generateTar(entries: TarEntry[], options: TarOptions = {}
       for await (const chunk of createReadStream(source)) {
         read += chunk.length;
         if (read > size) {
-          throw new Error(`File '${entry.source}' changed while archiving`);
+          throw new WebdaError.CodeError("OCI_ERROR", `File '${entry.source}' changed while archiving`);
         }
         yield chunk;
       }
       if (read !== size) {
-        throw new Error(`File '${entry.source}' changed while archiving`);
+        throw new WebdaError.CodeError("OCI_ERROR", `File '${entry.source}' changed while archiving`);
       }
     }
     yield padding(size);

@@ -40,8 +40,10 @@ try {
 }
 
 if (!localBin) {
-  console.error("This is not a Webda project folder (no local @webda/core found).");
-  console.error("Make sure you are in a directory with @webda/core installed in node_modules.");
+  process.stderr.write(
+    "This is not a Webda project folder (no local @webda/core found).\n" +
+      "Make sure you are in a directory with @webda/core installed in node_modules.\n"
+  );
   process.exit(1);
 }
 

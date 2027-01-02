@@ -1,3 +1,5 @@
+import { useWorkerOutput } from "@webda/workout";
+import type { WorkerMessage } from "@webda/workout";
 import { EventRepository, WebdaError, useApplication, useCore, useModel, useRepository } from "@webda/core";
 import { checkCompareAndSet, WebdaApplicationTest } from "@webda/core/lib/test";
 import { RelationalRepository, SQLRepository, SchemaDriftError } from "@webda/sql";
@@ -345,8 +347,10 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
   @test
   async schemaCommand() {
     const lines: string[] = [];
-    const log = console.log;
-    console.log = (...args: any[]) => void lines.push(args.join(" "));
+    const listener = (msg: WorkerMessage) => {
+      if (msg.type === "output") lines.push(msg.data);
+    };
+    useWorkerOutput().on("message", listener);
     try {
       assert.strictEqual(await this.store.schema(true), 0);
       assert.ok(lines.join("\n").includes('CREATE TABLE IF NOT EXISTS "rel_post"'));
@@ -365,7 +369,7 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
       assert.strictEqual(await this.store.schema(false, true), 0);
       assert.ok(lines.some(l => l.includes('ADD COLUMN "views"')));
     } finally {
-      console.log = log;
+      useWorkerOutput().off("message", listener);
     }
   }
 
@@ -486,12 +490,14 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
       assert.strictEqual(await useRepository(RelPost as any).exists("p4" as any), false);
       await json("Rel/Post").delete("p3" as any);
       const lines: string[] = [];
-      const log = console.log;
-      console.log = (...args: any[]) => void lines.push(args.join(" "));
+      const listener = (msg: WorkerMessage) => {
+        if (msg.type === "output") lines.push(msg.data);
+      };
+      useWorkerOutput().on("message", listener);
       try {
         assert.strictEqual(await fk.import("Rel/Post", "Registry"), 0);
       } finally {
-        console.log = log;
+        useWorkerOutput().off("message", listener);
       }
       assert.deepStrictEqual(lines, ["Rel/Post: 1 imported, 0 skipped"]);
       await assert.rejects(
@@ -573,8 +579,10 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
 
       // schemaCommand diff with drift, checkCommand edge cases, contractCommand nothing to contract, retireCommand no match
       const logLines: string[] = [];
-      const origLog = console.log;
-      console.log = (...args: any[]) => void logLines.push(args.join(" "));
+      const outputListener = (msg: WorkerMessage) => {
+        if (msg.type === "output") logLines.push(msg.data);
+      };
+      useWorkerOutput().on("message", outputListener);
       try {
         const origDiff = rel.manager.diff.bind(rel.manager);
         rel.manager.diff = async () => ({ statements: [], drift: [{ message: "extra col" }] });
@@ -620,7 +628,7 @@ export class SQLiteRelationalStoreTest extends WebdaApplicationTest {
         assert.strictEqual(await rel.checkCommand(undefined, false, false), 0);
         assert.ok(logLines[0].endsWith("against no live version"), logLines[0]);
       } finally {
-        console.log = origLog;
+        useWorkerOutput().off("message", outputListener);
       }
       await apart.stop();
     } finally {

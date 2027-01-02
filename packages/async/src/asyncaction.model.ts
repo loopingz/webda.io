@@ -248,7 +248,7 @@ export default class AsyncAction extends CoreModel {
    * @param context - the web context of the job runner
    */
   @Action({ name: "status", openapi: { hidden: true } })
-  public async statusAction(context: OperationContext = useContext()) {
+  public async statusAction(context: OperationContext = useContext()): Promise<void> {
     if (!(context instanceof WebContext)) {
       throw new Error("Only WebContext can call this action");
     }

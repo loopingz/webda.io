@@ -167,7 +167,7 @@ export class SQLTransactionState implements SQLClient {
   protected fallbackClient(): SQLClient {
     const client = this.fallback();
     if (!client) {
-      throw new Error("No SQL client: the store is not initialized");
+      throw new WebdaError.CodeError("SQL_ERROR", "No SQL client: the store is not initialized");
     }
     return client;
   }

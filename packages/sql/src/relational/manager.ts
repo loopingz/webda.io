@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { buildSchemaPlan } from "@webda/sql-schema";
 import type {
   LiveSchemaPlan,
@@ -106,7 +107,7 @@ export class RelationalSchemaManager {
    */
   protected requirePlan(): RelationalSchemaPlan {
     if (!this.plan) {
-      throw new Error(`Schema plan of ${this.options.name} not built`);
+      throw new WebdaError.CodeError("SQL_ERROR", `Schema plan of ${this.options.name} not built`);
     }
     return this.plan;
   }
@@ -364,11 +365,14 @@ export class RelationalSchemaManager {
     const plan = this.requirePlan();
     const target = plan.tables.find(t => t.name === table);
     if (!target) {
-      throw new Error(`Table ${table} is not in the plan of ${this.options.name}`);
+      throw new WebdaError.CodeError("SQL_ERROR", `Table ${table} is not in the plan of ${this.options.name}`);
     }
     for (const column of [from, to]) {
       if (!target.columns.some(c => c.name === column)) {
-        throw new Error(`Column ${table}.${column} is not in the plan of ${this.options.name}`);
+        throw new WebdaError.CodeError(
+          "SQL_ERROR",
+          `Column ${table}.${column} is not in the plan of ${this.options.name}`
+        );
       }
     }
     const q = (id: string) => this.options.dialect.quote(id);

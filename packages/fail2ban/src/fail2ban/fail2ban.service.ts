@@ -8,6 +8,7 @@ import {
   OperationContext,
   OperationDefinition,
   OperationRule,
+  SafeRegExp,
   Service,
   ServiceParameters,
   WebContext,
@@ -219,17 +220,17 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   /** Custom key extractors per scope */
   protected keyExtractors: Map<string, KeyExtractor> = new Map();
   /** Compiled path regexes per rule ID */
-  protected rulePaths: Map<string, RegExp[]> = new Map();
+  protected rulePaths: Map<string, SafeRegExp[]> = new Map();
   /** Compiled operation regexes per rule ID */
-  protected ruleOperations: Map<string, RegExp[]> = new Map();
+  protected ruleOperations: Map<string, SafeRegExp[]> = new Map();
   /** Compiled ignorePaths regexes */
-  protected ignorePatterns: RegExp[] = [];
+  protected ignorePatterns: SafeRegExp[] = [];
   /** Compiled ignoreOperations regexes */
-  protected ignoreOperationPatterns: RegExp[] = [];
+  protected ignoreOperationPatterns: SafeRegExp[] = [];
   /** Compiled requireCaptchaPaths regexes */
-  protected captchaPatterns: RegExp[] = [];
+  protected captchaPatterns: SafeRegExp[] = [];
   /** Compiled requireCaptchaOperations regexes */
-  protected captchaOperationPatterns: RegExp[] = [];
+  protected captchaOperationPatterns: SafeRegExp[] = [];
   /** Matcher of the `allowIps` addresses and networks */
   protected allowedIp: (ip: string) => boolean = createSubnetChecker([]);
   /** Time (ms) until which the CAPTCHA provider is not called to lift a ban, for any client */
@@ -387,7 +388,8 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    */
   getOperationRules(): OperationRule[] {
     if (!this.parameters.enabled) return [];
-    const matches = (operationId: string, pattern: string) => new RegExp(pattern).test(operationId);
+    const matches = (operationId: string, pattern: string) =>
+      this.testPattern(new SafeRegExp(pattern, { partial: true }), operationId, false);
     return [
       ...this.parameters.rules.map(rule => ({
         name: `The rule ${rule.id} of ${this.getName()}`,
@@ -406,30 +408,25 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
-   * Compile configured path and operation regular expressions
+   * Compile configured path and operation regular expressions using linear-time {@link SafeRegExp}
    * @param params - the parameters
-   * @throws SyntaxError when one is not a regular expression: nothing is replaced
+   * @throws SafeRegExpError when a pattern is invalid or unsupported: nothing is replaced
    */
   protected compilePatterns(params: T): void {
-    const rulePaths = new Map<string, RegExp[]>();
-    const ruleOperations = new Map<string, RegExp[]>();
+    const compile = (pattern: string) => new SafeRegExp(pattern, { partial: true });
+    const rulePaths = new Map<string, SafeRegExp[]>();
+    const ruleOperations = new Map<string, SafeRegExp[]>();
     for (const rule of params.rules) {
       if (rule.match.paths?.length) {
-        rulePaths.set(
-          rule.id,
-          rule.match.paths.map(p => new RegExp(p))
-        );
+        rulePaths.set(rule.id, rule.match.paths.map(compile));
       }
       if (rule.match.operations?.length) {
-        ruleOperations.set(
-          rule.id,
-          rule.match.operations.map(o => new RegExp(o))
-        );
+        ruleOperations.set(rule.id, rule.match.operations.map(compile));
       }
     }
-    const ignorePatterns = params.ignorePaths.map(p => new RegExp(p));
-    const ignoreOperationPatterns = params.ignoreOperations.map(o => new RegExp(o));
-    const captchaPatterns = params.requireCaptchaPaths.map(p => new RegExp(p));
+    const ignorePatterns = params.ignorePaths.map(compile);
+    const ignoreOperationPatterns = params.ignoreOperations.map(compile);
+    const captchaPatterns = params.requireCaptchaPaths.map(compile);
     if (captchaPatterns.length) {
       useLog(
         "WARN",
@@ -437,7 +434,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
           "GraphQL, gRPC, MCP or a WebSocket is not asked for a CAPTCHA: use requireCaptchaOperations"
       );
     }
-    const captchaOperationPatterns = params.requireCaptchaOperations.map(o => new RegExp(o));
+    const captchaOperationPatterns = params.requireCaptchaOperations.map(compile);
     const networks = params.allowIps.filter(entry => {
       const [address, prefix, ...rest] = entry.trim().split("/");
       const family = isIP(address);
@@ -601,16 +598,32 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
+   * Evaluate a compiled {@link SafeRegExp} safely, falling back to `onBudgetExceeded` when the step budget is exceeded
+   * @param pattern - compiled safe pattern
+   * @param value - candidate path or operation identifier
+   * @param onBudgetExceeded - fail-closed fallback value when the pattern step budget is exceeded
+   * @returns true when matched (or fallback on budget exceeded)
+   */
+  protected testPattern(pattern: SafeRegExp, value: string, onBudgetExceeded: boolean): boolean {
+    try {
+      return pattern.test(value);
+    } catch (err: any) {
+      useLog("WARN", `Fail2Ban pattern '${pattern.source}' exceeded step budget: ${err.message}`);
+      return onBudgetExceeded;
+    }
+  }
+
+  /**
    * Check whether the current request or operation is exempt via allowlists, ignored paths, or ignored operations
    * @param context - request or operation context
    * @param operationId - optional operation identifier
    * @returns true if exempt
    */
   protected isExempt(context: OperationContext | IWebContext, operationId?: string): boolean {
-    if (operationId && this.ignoreOperationPatterns.some(re => re.test(operationId))) {
+    if (operationId && this.ignoreOperationPatterns.some(re => this.testPattern(re, operationId, false))) {
       return true;
     }
-    if (this.matchesPath(context, this.ignorePatterns)) {
+    if (this.matchesPath(context, this.ignorePatterns, false)) {
       return true;
     }
     const ip = this.extractIp(context);
@@ -653,13 +666,20 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * Whether one of the paths of a request matches a pattern
    * @param context - request or operation context
    * @param patterns - the patterns
+   * @param onBudgetExceeded - fail-closed fallback value when a pattern exceeds its step budget
    * @returns true when one path matches one pattern
    */
-  protected matchesPath(context: OperationContext | IWebContext, patterns: RegExp[] | undefined): boolean {
+  protected matchesPath(
+    context: OperationContext | IWebContext,
+    patterns: SafeRegExp[] | undefined,
+    onBudgetExceeded: boolean = false
+  ): boolean {
     if (!patterns?.length) {
       return false;
     }
-    return this.getRequestPaths(context).some(path => patterns.some(re => re.test(path)));
+    return this.getRequestPaths(context).some(path =>
+      patterns.some(re => this.testPattern(re, path, onBudgetExceeded))
+    );
   }
 
   /**
@@ -869,8 +889,8 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
 
     // 2. Enforce mandatory CAPTCHA on configured operations or paths
     if (
-      this.captchaOperationPatterns.some(re => re.test(operationId)) ||
-      this.matchesPath(context, this.captchaPatterns)
+      this.captchaOperationPatterns.some(re => this.testPattern(re, operationId, true)) ||
+      this.matchesPath(context, this.captchaPatterns, true)
     ) {
       if (!this.captcha) {
         throw new WebdaError.HttpError(
@@ -1048,7 +1068,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       if (pathPatterns?.length && !this.matchesPath(context, pathPatterns)) {
         continue;
       }
-      if (opPatterns?.length && (!operationId || !opPatterns.some(re => re.test(operationId)))) {
+      if (opPatterns?.length && (!operationId || !opPatterns.some(re => this.testPattern(re, operationId, false)))) {
         continue;
       }
       if ((phase === "result" || phase === "operationFailure") && rule.match.statusCodes?.length) {

@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { Enforcer, newEnforcer, newModelFromString } from "casbin";
 import { FORMER_APP, AttachmentRow, PolicyRow } from "./compiler.js";
 import { CompiledCondition, compileCondition, evaluateCondition } from "./conditions.js";
@@ -105,7 +106,7 @@ export class PolicyEngine {
     const functions: Map<string, unknown> | undefined = (enforcer as any).fm?.getFunctions?.();
     functions?.set("globMatch", iamGlobMatch);
     if (functions?.get("globMatch") !== iamGlobMatch) {
-      throw new Error("Cannot install the IAM globMatch in Casbin");
+      throw new WebdaError.CodeError("IAM_ERROR", "Cannot install the IAM globMatch in Casbin");
     }
     await enforcer.addFunction(
       "skipInput",

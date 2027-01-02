@@ -13,7 +13,7 @@ import { JSONUtils } from "@webda/utils";
 /**
  * Route53 helpers to manage zones and records
  */
-export class Route53Service extends Service {
+export abstract class Route53Service extends Service {
   /**
    * Get the closest zone to the domain
    *

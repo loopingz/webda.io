@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { BINARY_OPS, type BinaryOp, type Expr } from "./graph.js";
 
 /** Maximum length of a string produced by a flow expression */
@@ -69,7 +70,7 @@ export class ValueSizes {
 function convertible(value: any, sizes: ValueSizes): any {
   const size = sizes.of(value);
   if (typeof value === "object" && size > MAX_EXPR_STRING_LENGTH) {
-    throw new Error("Expression string length limit exceeded");
+    throw new WebdaError.CodeError("WORKFLOW_ERROR", "Expression string length limit exceeded");
   }
   sizes.onText(size);
   return value;
@@ -133,7 +134,7 @@ function binary(op: BinaryOp, a: any, b: any, sizes: ValueSizes): any {
         const left = String(a);
         const right = String(b);
         if (left.length + right.length > MAX_EXPR_STRING_LENGTH) {
-          throw new Error("Expression string length limit exceeded");
+          throw new WebdaError.CodeError("WORKFLOW_ERROR", "Expression string length limit exceeded");
         }
         return left + right;
       }
@@ -148,7 +149,7 @@ function binary(op: BinaryOp, a: any, b: any, sizes: ValueSizes): any {
     case "%":
       return a % b;
   }
-  throw new Error(`Invalid expression operator ${op}`);
+  throw new WebdaError.CodeError("WORKFLOW_ERROR", `Invalid expression operator ${op}`);
 }
 
 /**
@@ -164,7 +165,7 @@ function binary(op: BinaryOp, a: any, b: any, sizes: ValueSizes): any {
 export function evaluate(expr: Expr, scope: Record<string, any>, sizes: ValueSizes = new ValueSizes()): any {
   const e: any = expr;
   if (e === null || typeof e !== "object") {
-    throw new Error(`Invalid expression ${JSON.stringify(e)}`);
+    throw new WebdaError.CodeError("WORKFLOW_ERROR", `Invalid expression ${JSON.stringify(e)}`);
   }
   if ("lit" in e) {
     return e.lit;
@@ -201,7 +202,7 @@ export function evaluate(expr: Expr, scope: Record<string, any>, sizes: ValueSiz
     const res: Record<string, any> = {};
     for (const [key, value] of Object.entries(e.obj as Record<string, Expr>)) {
       if (FORBIDDEN_KEYS.has(key)) {
-        throw new Error(`Forbidden object key ${key}`);
+        throw new WebdaError.CodeError("WORKFLOW_ERROR", `Forbidden object key ${key}`);
       }
       Object.defineProperty(res, key, {
         value: evaluate(value, scope, sizes),
@@ -221,13 +222,13 @@ export function evaluate(expr: Expr, scope: Record<string, any>, sizes: ValueSiz
       if (typeof part === "string") sizes.onText(part.length);
       const piece = typeof part === "string" ? part : String(convertible(evaluate(part, scope, sizes), sizes));
       if (out.length + piece.length > MAX_EXPR_STRING_LENGTH) {
-        throw new Error("Expression string length limit exceeded");
+        throw new WebdaError.CodeError("WORKFLOW_ERROR", "Expression string length limit exceeded");
       }
       out += piece;
     }
     return out;
   }
-  throw new Error(`Invalid expression ${JSON.stringify(e)}`);
+  throw new WebdaError.CodeError("WORKFLOW_ERROR", `Invalid expression ${JSON.stringify(e)}`);
 }
 
 /**

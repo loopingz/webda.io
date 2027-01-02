@@ -58,19 +58,6 @@ export class AMQPQueueParameters extends QueueParameters {
    * @default true
    */
   persistent?: boolean;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.confirm ??= true;
-    this.persistent ??= true;
-    this.maxRetryDelay ??= 300000;
-    return this;
-  }
 }
 
 /**

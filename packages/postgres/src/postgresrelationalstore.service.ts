@@ -1,4 +1,4 @@
-import { Command, SecretString, Store, WebdaError, useCore } from "@webda/core";
+import { Command, SecretString, Store, WebdaError, useCore, useOutput } from "@webda/core";
 import type { ModelClass, RawTable } from "@webda/core";
 import {
   AsyncMutex,
@@ -355,7 +355,7 @@ export class PostgresRelationalStore<
       purge
     });
     for (const report of reports) {
-      console.log(`${report.model}: ${report.imported} imported, ${report.skipped} skipped`);
+      useOutput(`${report.model}: ${report.imported} imported, ${report.skipped} skipped`);
     }
     return 0;
   }

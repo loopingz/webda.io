@@ -1,4 +1,12 @@
-import { Service, ServiceParameters, useDynamicService, useCoreEvents, useRouter, useApplication } from "@webda/core";
+import {
+  WebdaError,
+  Service,
+  ServiceParameters,
+  useDynamicService,
+  useCoreEvents,
+  useRouter,
+  useApplication
+} from "@webda/core";
 import { Command } from "@webda/core";
 import { createServer, IncomingMessage, ServerResponse, Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -618,7 +626,8 @@ export class DebugService extends Service<DebugServiceParameters> {
       return false;
     }
     if (!this.parameters?.allowInProduction) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "DEBUG_ERROR",
         "The debug server does not start with NODE_ENV=production: it serves the configuration, the requests and the logs of the application. Set allowInProduction on the service to start it anyway"
       );
     }
@@ -696,7 +705,8 @@ export class DebugService extends Service<DebugServiceParameters> {
       if (err?.code === "EADDRINUSE") {
         // Close without settling the command: the caller must see the failure
         await this.closeServers();
-        throw new Error(
+        throw new WebdaError.CodeError(
+          "DEBUG_ERROR",
           `[::1]:${this.listeningPort} is already in use: refusing to start with half of localhost exposed`
         );
       }

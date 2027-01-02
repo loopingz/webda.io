@@ -1,3 +1,5 @@
+import { useWorkerOutput } from "@webda/workout";
+import type { WorkerMessage } from "@webda/workout";
 import { WebdaError, useApplication, useCore, useModel, useRepository } from "@webda/core";
 import type { Store } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
@@ -27,7 +29,7 @@ export class SQLiteSchemaVersionsTest extends WebdaApplicationTest {
   stores: SQLiteRelationalStore[] = [];
   logs: string[] = [];
   output: string[] = [];
-  consoleLog = console.log;
+  outputListener?: (msg: WorkerMessage) => void;
   registry?: Store;
 
   async beforeEach() {
@@ -35,11 +37,14 @@ export class SQLiteSchemaVersionsTest extends WebdaApplicationTest {
     registerRelationalFixtures(useApplication());
     this.logs = [];
     this.output = [];
-    console.log = (...args: any[]) => this.output.push(args.join(" "));
+    this.outputListener = (msg: WorkerMessage) => {
+      if (msg.type === "output") this.output.push(msg.data);
+    };
+    useWorkerOutput().on("message", this.outputListener);
   }
 
   async afterEach() {
-    console.log = this.consoleLog;
+    if (this.outputListener) useWorkerOutput().off("message", this.outputListener);
     for (const store of this.stores) {
       await store.stop();
       delete useCore().getServices()[store.getName()];

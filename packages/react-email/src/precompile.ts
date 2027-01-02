@@ -1,4 +1,4 @@
-import { useLog } from "@webda/core";
+import { WebdaError, useLog } from "@webda/core";
 import { randomInt } from "crypto";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "fs";
 import { dirname, join, relative, resolve } from "path";
@@ -149,7 +149,10 @@ class PropTokens {
    */
   add(key: string): string {
     if (/^[\s#^/&=!>{]|[{}]|%\]|\s$/.test(key)) {
-      throw new Error(`PreviewProps '${key}' cannot be the name of a mustache variable`);
+      throw new WebdaError.CodeError(
+        "REACT_EMAIL_ERROR",
+        `PreviewProps '${key}' cannot be the name of a mustache variable`
+      );
     }
     const id = Array.from({ length: TOKEN_DIGITS }, () => randomInt(10)).join("");
     this.keys.set(id, key);
@@ -179,7 +182,8 @@ class PropTokens {
     }
     for (const [id, key] of this.keys) {
       if (this.hasPiece(template, id)) {
-        throw new Error(
+        throw new WebdaError.CodeError(
+          "REACT_EMAIL_ERROR",
           `prop '${key}' is transformed by the component (encoded or cut) in the ${part} part: use the runtime engine`
         );
       }

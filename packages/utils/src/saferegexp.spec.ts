@@ -251,6 +251,30 @@ class SafeRegExpTest {
   boundsEveryPatternOfTheDefaultLimits() {
     assertBounded({});
   }
+
+  @test
+  partialMatchesAnywhereUnlessAnchored() {
+    const cases: [string, string, boolean][] = [
+      ["^/internal/", "/internal/jobs", true],
+      ["^/internal/", "/x/internal/jobs", false],
+      ["^/metrics$", "/metrics", true],
+      ["^/metrics$", "/metrics/extra", false],
+      ["/admin", "/v1/admin/users", true],
+      ["/admin", "/v1/users", false],
+      ["^foo|bar$", "foobar", true],
+      ["^foo|bar$", "xxbar", true],
+      ["^foo|bar$", "xfooy", false],
+      ["", "anything", true],
+      ["line2", "line1\nline2\nline3", true],
+      ["^/(a+)+$", "/" + "a".repeat(32) + "!", false]
+    ];
+    for (const [source, value, expected] of cases) {
+      assert.strictEqual(new SafeRegExp(source, { partial: true }).test(value), expected, `${source} on ${value}`);
+    }
+    // Partial wrapping must still reject unbalanced parentheses in source
+    assert.throws(() => new SafeRegExp("a)(b", { partial: true }), SafeRegExpError);
+    assert.throws(() => new SafeRegExp("(", { partial: true }), SafeRegExpError);
+  }
 }
 
 /**

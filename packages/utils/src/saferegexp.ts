@@ -35,6 +35,12 @@ export interface SafeRegExpOptions {
    * @default 1000000
    */
   maxSteps?: number;
+  /**
+   * When true, the pattern may match anywhere inside the value (like `RegExp.prototype.test`) unless anchored with
+   * `^` and/or `$`. When false (the default), the pattern must match the whole value.
+   * @default false
+   */
+  partial?: boolean;
 }
 
 /** Ranges of character codes, both ends included */
@@ -437,7 +443,18 @@ export class SafeRegExp {
     if (source.length > maxPatternLength) {
       throw new SafeRegExpError(`A pattern has at most ${maxPatternLength} characters`);
     }
-    this.emit(new Parser(source).parse());
+    const parsed = new Parser(source).parse();
+    const root: Node = options.partial
+      ? {
+          type: "sequence",
+          nodes: [
+            { type: "repeat", node: { type: "set", ranges: [], negated: true }, min: 0, max: Infinity },
+            parsed,
+            { type: "repeat", node: { type: "set", ranges: [], negated: true }, min: 0, max: Infinity }
+          ]
+        }
+      : parsed;
+    this.emit(root);
     this.add(MATCH);
     this.known.clear();
     this.operations = Uint8Array.from(this.operations);

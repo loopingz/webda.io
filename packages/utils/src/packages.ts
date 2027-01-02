@@ -128,7 +128,7 @@ export function registerWebdaPackage(name: string, url: string, version?: string
     `dedupe your install (pnpm: a missing direct dependency or an override on a peer)`;
   if (globalThis.process?.env?.[WEBDA_ALLOW_DUPLICATE_PACKAGES] === "1") {
     // The logger may not be configured yet at import time
-    console.error(`ERROR: ${message}`);
+    process.stderr.write(`ERROR: ${message}\n`);
     return;
   }
   throw new Error(message);

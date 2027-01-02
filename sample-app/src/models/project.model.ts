@@ -216,7 +216,7 @@ export class SubSubProject extends AnotherSubProject<Test, TestDoc2[]> {
      * My param
      */
     param: string
-  ) {}
+  ): void {}
 
   /**
    * Action accepting a partial project payload.
@@ -224,7 +224,7 @@ export class SubSubProject extends AnotherSubProject<Test, TestDoc2[]> {
    * @param project - partial project data
    */
   @Action()
-  action2(project: Partial<Project>) {}
+  action2(project: Partial<Project>): void {}
 
   /**
    * Action accepting a full project payload.
@@ -232,7 +232,7 @@ export class SubSubProject extends AnotherSubProject<Test, TestDoc2[]> {
    * @param project - project data
    */
   @Action()
-  action3(project: Project) {}
+  action3(project: Project): void {}
 
   /**
    * Action accepting a string argument.
@@ -240,5 +240,5 @@ export class SubSubProject extends AnotherSubProject<Test, TestDoc2[]> {
    * @param toto - string argument
    */
   @Action()
-  action4(toto: string) {}
+  action4(toto: string): void {}
 }

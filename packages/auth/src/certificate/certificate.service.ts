@@ -495,7 +495,10 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       try {
         compiled = new RegExp(`^(?:${pattern})$`);
       } catch {
-        throw new Error(`${this.getName()}: allowedSubjects "${pattern}" is not a regular expression`);
+        throw new WebdaError.CodeError(
+          "AUTH_ERROR",
+          `${this.getName()}: allowedSubjects "${pattern}" is not a regular expression`
+        );
       }
       this.subjectPatterns.set(pattern, compiled);
     }

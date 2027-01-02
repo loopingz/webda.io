@@ -59,19 +59,6 @@ export class ValkeyQueueParameters extends CountedQueueParameters implements Val
    * @default 10
    */
   maxMessages?: number;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.group ??= "webda";
-    this.visibilityTimeout ??= 30;
-    this.maxMessages ??= 10;
-    return this;
-  }
 }
 
 /** An entry of a stream as the server returns it: its id, then its fields and values in turn */

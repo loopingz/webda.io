@@ -6,6 +6,7 @@
   "scripts": {
     "build": "webdac build",
     "build:watch": "webdac build --watch",
+    "deps:graph": "skott --showCircularDependencies --no-trackTypeOnlyDependencies --displayMode=raw -e .ts",
     "pretest": "npm run build",
     "test": "vitest run",
     "format": "prettier --check src/**/*",

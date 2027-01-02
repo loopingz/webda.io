@@ -249,7 +249,7 @@ class Hardware extends DefaultTestModel {
    * @param context - the operation context
    */
   @Action()
-  static async globalAction(context: OperationContext) {
+  static async globalAction(context: OperationContext<void, Record<string, never>>): Promise<void> {
     // Testing action is waited for
     await new Promise<void>(resolve => {
       setTimeout(() => {

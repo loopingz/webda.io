@@ -1,5 +1,6 @@
 import { Core } from "../core/core.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
+import { useLog } from "../loggers/hooks.js";
 import { Application } from "./application.js";
 
 /**
@@ -18,13 +19,13 @@ export async function runApplication(application: Application): Promise<void> {
       // Later signals are ignored while shutting down
       if (interrupted) return;
       interrupted = true;
-      console.log(`Received ${signal}. Stopping the application.`);
+      useLog("INFO", `Received ${signal}. Stopping the application.`);
       let code = 0;
       try {
         // It cancels the interruptable processes first, each for a bounded time
         await core.stop();
       } catch (err) {
-        console.error("The application did not stop properly", err);
+        useLog("ERROR", "The application did not stop properly", err);
         code = 1;
       }
       process.exit(code);

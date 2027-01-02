@@ -67,10 +67,15 @@ class ClientCertificateFilterTest {
       new ClientCertificateFilterParameters().load({ paths: ["^/(a+)+$"] })
     );
     slow.resolve();
-    await assert.rejects(
-      () => slow.checkRequest(context("/" + "a".repeat(32) + "!", true)),
-      /Client certificate path pattern evaluation timed out/
+    // SafeRegExp evaluates backtracking patterns in linear time instead of timing out
+    assert.strictEqual(await slow.checkRequest(context("/" + "a".repeat(32) + "!", true)), false);
+    // A pattern exceeding the step budget fails closed and denies access
+    const heavy = new ClientCertificateFilter(
+      "heavy",
+      new ClientCertificateFilterParameters().load({ paths: ["(a*){600}"] })
     );
+    heavy.resolve();
+    assert.strictEqual(await heavy.checkRequest(context("a".repeat(2048), true)), false);
   }
 }
 

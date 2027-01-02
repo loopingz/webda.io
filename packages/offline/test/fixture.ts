@@ -52,6 +52,7 @@ export class Note extends CoreModel implements Syncable {
   related?: string;
   /**
    * Rev
+   * @readOnly
    */
   _rev?: number;
 
@@ -100,6 +101,7 @@ export class Member extends CoreModel implements Syncable {
   role?: string;
   /**
    * Rev
+   * @readOnly
    */
   _rev?: number;
 
@@ -130,6 +132,7 @@ export class Tag extends CoreModel implements Syncable {
   name: string;
   /**
    * Rev
+   * @readOnly
    */
   _rev?: number;
 

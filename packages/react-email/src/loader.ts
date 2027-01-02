@@ -1,4 +1,4 @@
-import { useLog } from "@webda/core";
+import { WebdaError, useLog } from "@webda/core";
 import { existsSync, statSync } from "fs";
 import { relative, resolve } from "path";
 import { pathToFileURL } from "url";
@@ -136,10 +136,13 @@ export async function importEmail(path: string, sourceMap?: Record<string, strin
       if (tsxErr?.code !== "ERR_MODULE_NOT_FOUND" || !String(tsxErr?.message).includes("'tsx'")) {
         throw tsxErr;
       }
-      throw new Error(
-        `Cannot import '${resolved}': TypeScript/JSX sources are not loadable at runtime. ` +
-          "Install 'tsx' to load them, or compile the emails and set the 'sourceMap' parameter " +
-          "to map the sources to the compiled files",
+      throw Object.assign(
+        new WebdaError.CodeError(
+          "REACT_EMAIL_ERROR",
+          `Cannot import '${resolved}': TypeScript/JSX sources are not loadable at runtime. ` +
+            "Install 'tsx' to load them, or compile the emails and set the 'sourceMap' parameter " +
+            "to map the sources to the compiled files"
+        ),
         { cause: err }
       );
     }

@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -173,7 +174,8 @@ export async function generateClient(
 
   if (request.transport === "graphql") {
     const schema = sources.graphqlSchema();
-    if (schema === undefined) throw new Error("The application does not serve GraphQL: configure a GraphQLService");
+    if (schema === undefined)
+      throw new WebdaError.CodeError("SDK_ERROR", "The application does not serve GraphQL: configure a GraphQLService");
     return [write("schema.graphql", schema), write("operations.graphql", graphqlDocuments(sources.manifest()))];
   }
 
@@ -198,20 +200,25 @@ export async function generateClient(
 
   const proto = sources.proto();
   if (!proto || !existsSync(proto.file)) {
-    throw new Error("The application has no proto file: configure a GrpcService and run 'webdac build'");
+    throw new WebdaError.CodeError(
+      "SDK_ERROR",
+      "The application has no proto file: configure a GrpcService and run 'webdac build'"
+    );
   }
   let template = request.templates;
   if (!template) {
     const plugins = GRPC_LANGUAGES[request.language];
     if (!plugins) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "SDK_ERROR",
         `No gRPC plugins known for '${request.language}' (${Object.keys(GRPC_LANGUAGES).join(", ")}): ` +
           "give your own buf.gen.yaml with --templates"
       );
     }
     const missing = plugins.filter(plugin => plugin.local && !findProgram(plugin.local, env.path));
     if (missing.length) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "SDK_ERROR",
         `Install the ${request.language} plugins first:\n${missing.map(plugin => `  ${plugin.install}`).join("\n")}`
       );
     }

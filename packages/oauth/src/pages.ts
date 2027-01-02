@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { randomBytes } from "node:crypto";
 
 /**
@@ -88,7 +89,7 @@ input[type="text"] { font: 1.4rem ui-monospace, monospace; letter-spacing: 0.15e
  * @returns the HTML document
  */
 export function renderPage(title: string, body: string, script?: string, nonce?: string): string {
-  if (script !== undefined && !nonce) throw new Error("A page script requires a nonce");
+  if (script !== undefined && !nonce) throw new WebdaError.CodeError("OAUTH_ERROR", "A page script requires a nonce");
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">` +

@@ -83,8 +83,6 @@ export class AMQPPubSubParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.confirm ??= true;
-    this.persistent ??= true;
     this.exchange ??= {};
     this.exchange.type ??= "fanout";
     return this;

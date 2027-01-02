@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import type { JSONSchema7 } from "json-schema";
 import { decodeName, UPDATE_MASK_NUMBER } from "./proto-generator.js";
 
@@ -123,7 +124,8 @@ function isNumeric(schema: any): boolean {
  */
 function toSafeNumber(value: string, name: string): number {
   const number = Number(value);
-  if (!Number.isSafeInteger(number)) throw new Error(`${name}: ${value} is too large to be stored exactly`);
+  if (!Number.isSafeInteger(number))
+    throw new WebdaError.CodeError("GRPC_ERROR", `${name}: ${value} is too large to be stored exactly`);
   return number;
 }
 
@@ -251,7 +253,7 @@ export function applyUpdateMask(
   }
   for (const path of new Set(paths)) {
     const problem = emptyAttribute(input, path.split("."), type, resolve);
-    if (problem) throw new Error(`${mask!.name}: "${path}" ${problem}`);
+    if (problem) throw new WebdaError.CodeError("GRPC_ERROR", `${mask!.name}: "${path}" ${problem}`);
   }
 }
 

@@ -1,4 +1,4 @@
-import { Store, WebdaError, useApplication, useCore, useModel, useModelMetadata } from "@webda/core";
+import { Store, WebdaError, useApplication, useCore, useModel, useModelMetadata, useOutput } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import { blockingChanges } from "@webda/sql-schema";
 import type {
@@ -601,11 +601,11 @@ export class RelationalStoreSupport {
   ): Promise<number> {
     const plan = this.getSchemaPlan();
     if (json) {
-      console.log(JSON.stringify(plan, undefined, 2));
+      useOutput(JSON.stringify(plan, undefined, 2));
       return 0;
     }
     if (sql) {
-      console.log(this.manager.createStatements().join(";\n") + ";");
+      useOutput(this.manager.createStatements().join(";\n") + ";");
       return 0;
     }
     if (diff) {
@@ -615,13 +615,13 @@ export class RelationalStoreSupport {
       try {
         const result = await this.manager.diff(client, live);
         for (const statement of result.statements) {
-          console.log(`${statement};`);
+          useOutput(`${statement};`);
         }
         for (const d of result.drift) {
-          console.log(`-- ${d.message}`);
+          useOutput(`-- ${d.message}`);
         }
         if (!result.statements.length && !result.drift.length) {
-          console.log("-- database matches the plan");
+          useOutput("-- database matches the plan");
         }
         return result.drift.length ? 1 : 0;
       } finally {
@@ -629,7 +629,7 @@ export class RelationalStoreSupport {
       }
     }
     for (const table of plan.tables) {
-      console.log(`${table.name}: ${table.columns.map(c => c.name).join(", ")}`);
+      useOutput(`${table.name}: ${table.columns.map(c => c.name).join(", ")}`);
     }
     return 0;
   }
@@ -658,7 +658,7 @@ export class RelationalStoreSupport {
     const plan = this.getSchemaPlan();
     const versions = against ? await this.versions.find(against) : await this.versions.live();
     if (against && !versions.length) {
-      console.log(`-- no version matches ${against}`);
+      useOutput(`-- no version matches ${against}`);
       return 2;
     }
     const allowed = this.host.getParameters().allowIncompatible!;
@@ -667,18 +667,18 @@ export class RelationalStoreSupport {
       changes = changes.map(c => (c.category === "BLOCK" ? { ...c, category: "WARN", forced: true } : c));
     }
     if (json) {
-      console.log(
+      useOutput(
         JSON.stringify({ appVersion: this.appVersion(), live: versions.map(v => v.uuid), changes }, undefined, 2)
       );
     } else {
-      console.log(
+      useOutput(
         `-- ${this.host.getName()} ${this.appVersion()} against ${versions.length ? versions.map(v => `${v.appVersion} (${v.planHash.slice(0, 12)}, ${v.status})`).join(", ") : "no live version"}`
       );
       for (const change of changes) {
-        console.log(describeChange(change));
+        useOutput(describeChange(change));
       }
       if (!changes.length) {
-        console.log("-- no change");
+        useOutput("-- no change");
       }
     }
     return blockingChanges(changes).length ? 1 : 0;
@@ -709,27 +709,27 @@ export class RelationalStoreSupport {
     const { client, close } = await connect();
     try {
       const steps = await this.manager.contract(client, live, retired);
-      console.log(
+      useOutput(
         `-- live: ${[...new Set(live.map(l => l.version))].join(", ")}; retired or expired: ${retired.length} version(s)`
       );
       if (!steps.length) {
-        console.log("-- nothing to contract");
+        useOutput("-- nothing to contract");
         return 0;
       }
       if (dryRun) {
         for (const { step, statements } of steps) {
-          console.log(`-- ${describeContractStep(step)}`);
+          useOutput(`-- ${describeContractStep(step)}`);
           for (const statement of statements) {
-            console.log(`${statement};`);
+            useOutput(`${statement};`);
           }
           if (!statements.length) {
-            console.log(`-- not supported by this engine`);
+            useOutput(`-- not supported by this engine`);
           }
         }
         return 0;
       }
       const applied = await this.manager.applyContract(client, steps);
-      console.log(`-- applied ${applied.length} of ${steps.length} step(s)`);
+      useOutput(`-- applied ${applied.length} of ${steps.length} step(s)`);
       return 0;
     } finally {
       await close();
@@ -745,10 +745,10 @@ export class RelationalStoreSupport {
     await this.readyRegistry();
     const retired = await this.versions.retire(version);
     for (const v of retired) {
-      console.log(`retired ${v.uuid}`);
+      useOutput(`retired ${v.uuid}`);
     }
     if (!retired.length) {
-      console.log(`-- no version matches ${version}`);
+      useOutput(`-- no version matches ${version}`);
       return 1;
     }
     return 0;
@@ -774,7 +774,7 @@ export class RelationalStoreSupport {
     const { client, close } = await connect();
     try {
       const rows = await this.manager.backfill(client, table, from, to, batch);
-      console.log(`-- ${rows} row(s) of ${table}.${to} filled from ${from}`);
+      useOutput(`-- ${rows} row(s) of ${table}.${to} filled from ${from}`);
       return 0;
     } finally {
       await close();

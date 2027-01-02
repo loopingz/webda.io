@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { readMockMeta, RelationModel, RelationRepository, type MockKind, type MockMeta } from "@webda/models";
 import type { Faker } from "@faker-js/faker";
 
@@ -91,7 +92,8 @@ async function generateAt<T>(ModelClass: ModelClass<T>, options: GenerateOptions
   const metaMap = readMockMeta(ModelClass as unknown as new (...a: unknown[]) => unknown);
 
   const aiFn = async (prompt: string, opts?: { maxTokens?: number }) => {
-    if (!options.ai) throw new Error("generate: no AIProvider configured for an @Mock.ai field");
+    if (!options.ai)
+      throw new WebdaError.CodeError("MOCK_ERROR", "generate: no AIProvider configured for an @Mock.ai field");
     return options.ai.complete(prompt, opts);
   };
 
@@ -161,12 +163,15 @@ async function generateAt<T>(ModelClass: ModelClass<T>, options: GenerateOptions
       }
       if (!kind) {
         if (options.strict) {
-          throw new Error(`generate: no @Mock decorator or inference rule for field "${fieldName}"`);
+          throw new WebdaError.CodeError(
+            "MOCK_ERROR",
+            `generate: no @Mock decorator or inference rule for field "${fieldName}"`
+          );
         }
         continue;
       }
       if (kind === "ai" && mode === "test") {
-        throw new Error(`generate: mode="test" forbids @Mock.ai (field "${fieldName}")`);
+        throw new WebdaError.CodeError("MOCK_ERROR", `generate: mode="test" forbids @Mock.ai (field "${fieldName}")`);
       }
       instance[fieldName] = await resolveKind(kind, opts, ctx);
     }
@@ -328,7 +333,8 @@ async function fillRelation(
   if (!settable && current != null && !Array.isArray(current)) return;
   const Target = relationTarget(opts, current);
   if (!Target) {
-    throw new Error(
+    throw new WebdaError.CodeError(
+      "MOCK_ERROR",
       `generate: cannot find the target model of relation field "${fieldName}", declare it with @Mock({ kind: "${kind}", options: { model: Target } })`
     );
   }

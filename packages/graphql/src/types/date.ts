@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { GraphQLScalarType, Kind } from "graphql";
 
 export const DateScalar = new GraphQLScalarType({
@@ -25,7 +26,7 @@ export const DateScalar = new GraphQLScalarType({
     if (typeof value === "string") {
       return new Date(value); // Convert incoming integer to Date
     }
-    throw new Error("GraphQL Date Scalar parser expected a `string`");
+    throw new WebdaError.CodeError("GRAPHQL_ERROR", "GraphQL Date Scalar parser expected a `string`");
   },
   /**
    * Parse literal

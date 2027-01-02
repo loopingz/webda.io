@@ -1,6 +1,5 @@
 import {
   Service,
-  ServiceParameters,
   Session,
   WebContext,
   WebdaError,
@@ -147,15 +146,6 @@ const THINGS: Record<string, { slug: string; label: string }> = {
  * Service providing every operation shape the MCP transport must handle
  */
 export class McpFixtureService extends Service {
-  /**
-   * Load parameters
-   * @param params - raw parameters
-   * @returns parameters
-   */
-  loadParameters(params: any): ServiceParameters {
-    return new ServiceParameters().load(params);
-  }
-
   /**
    * Return the text
    * @param text - text to echo
@@ -351,15 +341,6 @@ export class McpFixtureService extends Service {
  * Test authenticator: logs in the user named by the `x-test-user` header
  */
 export class HeaderAuthenticator extends Service implements McpAuthenticator {
-  /**
-   * Load parameters
-   * @param params - raw parameters
-   * @returns parameters
-   */
-  loadParameters(params: any): ServiceParameters {
-    return new ServiceParameters().load(params);
-  }
-
   /**
    * Authenticate operation
    * @param ctx - request context

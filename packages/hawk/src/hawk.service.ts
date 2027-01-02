@@ -200,7 +200,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
     const seconds = Number(ts);
     // Refused by the skew its nonce was kept for: the nonce may be forgotten
     if (this.narrowed && seconds <= this.narrowed.until && seconds < Date.now() / 1000 - this.narrowed.skew) {
-      throw new Error("Stale timestamp");
+      throw new WebdaError.CodeError("HAWK_ERROR", "Stale timestamp");
     }
     if (this.nonceModel) {
       // A create refuses an existing key: one instance wins. The margin over the replay window covers the
@@ -215,7 +215,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       return;
     }
     if (this.nonces.hasCachedMethod(entry)) {
-      throw new Error("Nonce already used");
+      throw new WebdaError.CodeError("HAWK_ERROR", "Nonce already used");
     }
     this.nonces.setCachedMethod(entry, [], true);
   }

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  WebdaError,
   type BearerTokenResolver,
   Context,
   Counter,
@@ -619,28 +620,28 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       const exp = payload.exp as number;
       const iat = payload.iat as number;
       if (exp - iat > config.maxTokenAge) {
-        throw new Error("token lifetime exceeds maxTokenAge");
+        throw new WebdaError.CodeError("OIDC_ERROR", "token lifetime exceeds maxTokenAge");
       }
       // A user access token never authenticates an application, nor a workload token a user
       const user = config.session === "user";
       const missing = USER_CLAIMS.find(claim => typeof payload[claim] !== "string" || !payload[claim]);
       if (user) {
         if (!isAccessTokenType(protectedHeader.typ)) {
-          throw new Error("not an access token (typ)");
+          throw new WebdaError.CodeError("OIDC_ERROR", "not an access token (typ)");
         }
         if (missing) {
-          throw new Error(`access token claim ${missing} is missing`);
+          throw new WebdaError.CodeError("OIDC_ERROR", `access token claim ${missing} is missing`);
         }
         if (payload.webda_app !== undefined) {
-          throw new Error("workload token");
+          throw new WebdaError.CodeError("OIDC_ERROR", "workload token");
         }
       } else if (!missing) {
         // Client credentials access tokens of other issuers are `at+jwt` too: only Webda user tokens are refused
-        throw new Error("user access tokens are not workload tokens");
+        throw new WebdaError.CodeError("OIDC_ERROR", "user access tokens are not workload tokens");
       }
       for (const [claim, patterns] of Object.entries(config.claims)) {
         if (!claimMatches(payload[claim], patterns)) {
-          throw new Error(`claim ${claim} does not match`);
+          throw new WebdaError.CodeError("OIDC_ERROR", `claim ${claim} does not match`);
         }
       }
       const identity: AppIdentity = {
@@ -699,16 +700,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
     const name = config.principal.replace(/\$\{([A-Za-z0-9_.-]+)\}/g, (_match, claim: string) => {
       const value = claims[claim];
       if (!["string", "number", "boolean"].includes(typeof value)) {
-        throw new Error(`principal claim ${claim} is missing`);
+        throw new WebdaError.CodeError("OIDC_ERROR", `principal claim ${claim} is missing`);
       }
       return String(value);
     });
     if (!name) {
-      throw new Error("empty principal");
+      throw new WebdaError.CodeError("OIDC_ERROR", "empty principal");
     }
     // Every lone surrogate has the same encoding
     if (/\p{Cs}/u.test(name)) {
-      throw new Error("principal is not well-formed Unicode");
+      throw new WebdaError.CodeError("OIDC_ERROR", "principal is not well-formed Unicode");
     }
     const encoded = name.replace(/[^A-Za-z0-9:._/@-]+/g, part =>
       [...Buffer.from(part, "utf8")].map(byte => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`).join("")
@@ -754,14 +755,14 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
         );
       }
       if (!res.ok) {
-        throw new Error(`discovery returned HTTP ${res.status}`);
+        throw new WebdaError.CodeError("OIDC_ERROR", `discovery returned HTTP ${res.status}`);
       }
       const document: any = JSON.parse(await readBounded(res, this.parameters.maxResponseSize));
       if (document?.issuer !== issuer) {
-        throw new Error("discovery issuer does not match");
+        throw new WebdaError.CodeError("OIDC_ERROR", "discovery issuer does not match");
       }
       if (!isSecureUrl(document.jwks_uri, isLoopbackHttp(issuer))) {
-        throw new Error("discovery jwks_uri is not an https URL");
+        throw new WebdaError.CodeError("OIDC_ERROR", "discovery jwks_uri is not an https URL");
       }
       // Keep the key set, and its cooldown, while the url does not change
       if (!state.keys || state.jwksUri !== document.jwks_uri) {
@@ -794,7 +795,10 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
   protected checkAvailable(state: IssuerState): void {
     const wait = state.retryAt - Date.now();
     if (wait > 0) {
-      throw new Error(`issuer did not answer, next attempt in ${Math.ceil(wait / 1000)} s`);
+      throw new WebdaError.CodeError(
+        "OIDC_ERROR",
+        `issuer did not answer, next attempt in ${Math.ceil(wait / 1000)} s`
+      );
     }
   }
 
@@ -824,7 +828,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
     try {
       const res = await fetch(url, { ...init, redirect: "error" });
       if (res.status !== 200) {
-        throw new Error(`JWKS returned HTTP ${res.status}`);
+        throw new WebdaError.CodeError("OIDC_ERROR", `JWKS returned HTTP ${res.status}`);
       }
       const body = await readBounded(res, this.parameters.maxResponseSize);
       state.failures = 0;

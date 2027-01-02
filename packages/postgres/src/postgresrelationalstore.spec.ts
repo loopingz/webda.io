@@ -1,3 +1,5 @@
+import { useWorkerOutput } from "@webda/workout";
+import type { WorkerMessage } from "@webda/workout";
 import {
   collect,
   EventRepository,
@@ -233,8 +235,10 @@ export class PostgresRelationalStoreTest extends WebdaApplicationTest {
   @test
   async schemaCommand() {
     const lines: string[] = [];
-    const log = console.log;
-    console.log = (...args: any[]) => void lines.push(args.join(" "));
+    const listener = (msg: WorkerMessage) => {
+      if (msg.type === "output") lines.push(msg.data);
+    };
+    useWorkerOutput().on("message", listener);
     try {
       assert.strictEqual(await this.store.schema(true), 0);
       assert.ok(lines.join("\n").includes('CREATE TABLE IF NOT EXISTS "rel_post"'));
@@ -256,7 +260,7 @@ export class PostgresRelationalStoreTest extends WebdaApplicationTest {
       assert.strictEqual(await this.store.schema(false, true), 1, "drift returns 1");
       assert.ok(lines.some(l => l.startsWith("-- ") && l.includes("rel_post.published")));
     } finally {
-      console.log = log;
+      useWorkerOutput().off("message", listener);
     }
   }
 
@@ -553,12 +557,14 @@ export class PostgresRelationalStoreTest extends WebdaApplicationTest {
       // The command prints the reports; on a pool the import joins withTransaction
       const pooled = await this.another("pooled", { usePool: true, schemaSync: "none" });
       const lines: string[] = [];
-      const log = console.log;
-      console.log = (...args: any[]) => void lines.push(args.join(" "));
+      const listener = (msg: WorkerMessage) => {
+        if (msg.type === "output") lines.push(msg.data);
+      };
+      useWorkerOutput().on("message", listener);
       try {
         assert.strictEqual(await pooled.import("Rel/Post, Rel/Tag", "Registry"), 0);
       } finally {
-        console.log = log;
+        useWorkerOutput().off("message", listener);
       }
       assert.deepStrictEqual(lines, ["Rel/Post: 1 imported, 0 skipped", "Rel/Tag: 0 imported, 0 skipped"]);
       assert.strictEqual(await useRepository(RelPost as any).exists("p4" as any), true);

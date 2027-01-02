@@ -316,7 +316,8 @@ export class CloudEventsReceiver<
     super.resolve();
     this.parameters.with(({ bearerToken, requireAuthentication, allowedUsers, allowAnonymous }) => {
       if (!bearerToken && !requireAuthentication && !allowedUsers && !allowAnonymous) {
-        throw new Error(
+        throw new WebdaError.CodeError(
+          "CLOUDEVENTS_ERROR",
           `${this.getName()}: no sender is trusted. Set 'bearerToken', 'requireAuthentication' or 'allowedUsers', ` +
             `or 'allowAnonymous: true' when only the trusted sender can reach the route`
         );

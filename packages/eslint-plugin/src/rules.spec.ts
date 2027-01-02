@@ -418,6 +418,18 @@ describe("@webda/eslint-plugin rules", () => {
     valid: [
       `@Bean
       export class MyService extends Service {}`,
+      `/**
+       * Custom modda
+       * @WebdaModda
+       */
+      export class ModdaService extends Service {}`,
+      `/** @WebdaModda */
+      @CustomDecorator
+      export class DecoratedModdaService extends Service {}`,
+      {
+        filename: "test/fixture.ts",
+        code: `export class FixtureService extends Service {}`
+      },
       `export abstract class BaseService extends Service {}`,
       `class InternalService extends Service {}`,
       `export class PlainUtility {}`
@@ -613,6 +625,53 @@ describe("@webda/eslint-plugin rules", () => {
       } finally {
         rmSync(nowhere, { recursive: true, force: true });
       }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("prefer-webda-error and prefer-use-log respect package runtime dependencies", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "webda-pkg-deps-")));
+    const write = (file: string, content: string) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), content);
+    };
+    write("standalone/package.json", JSON.stringify({ name: "@webda/standalone" }));
+    write("standalone/src/index.ts", "throw new Error('x'); console.log('x');");
+    write("workout/package.json", JSON.stringify({ name: "@webda/workout" }));
+    write("workout/src/index.ts", "console.error('x');");
+    write("broken/package.json", "{");
+    write("broken/src/index.ts", "throw new Error('x');");
+    write("core-dep/package.json", JSON.stringify({ name: "@webda/app", dependencies: { "@webda/core": "1.0.0" } }));
+    write("core-dep/src/index.ts", "throw new Error('x'); console.log('x');");
+    write("core-self/package.json", JSON.stringify({ name: "@webda/core" }));
+    write("core-self/src/index.ts", "throw new Error('x'); console.log('x');");
+    write("no-pkg/index.ts", "throw new Error('x');");
+    try {
+      const linter = new Linter({ cwd: root });
+      const check = (rule: string, file: string, code: string) =>
+        linter.verify(
+          code,
+          {
+            files: ["**/*.ts"],
+            languageOptions: { parser: tseslint.parser as any },
+            plugins: { webda: plugin },
+            rules: { [rule]: "warn" }
+          },
+          join(root, file)
+        );
+      expect(check("webda/prefer-webda-error", "standalone/src/index.ts", "throw new Error('x');")).toHaveLength(0);
+      expect(check("webda/prefer-use-log", "standalone/src/index.ts", "console.log('x');")).toHaveLength(0);
+      expect(check("webda/prefer-use-log", "workout/src/index.ts", "console.error('x');")).toHaveLength(0);
+      expect(check("webda/prefer-webda-error", "broken/src/index.ts", "throw new Error('x');")).toHaveLength(1);
+      expect(check("webda/prefer-webda-error", "core-dep/src/index.ts", "throw new Error('x');")).toHaveLength(1);
+      expect(check("webda/prefer-use-log", "core-dep/src/index.ts", "console.log('x');")).toHaveLength(1);
+      expect(check("webda/prefer-webda-error", "core-self/src/index.ts", "throw new Error('x');")).toHaveLength(1);
+      expect(check("webda/prefer-use-log", "core-self/src/index.ts", "console.log('x');")).toHaveLength(1);
+      // Cached second lookup hits manifestCache
+      expect(check("webda/prefer-webda-error", "standalone/src/index.ts", "throw new Error('y');")).toHaveLength(0);
+      // File with no ancestor package.json falls back to enabled
+      expect(check("webda/prefer-webda-error", "no-pkg/index.ts", "throw new Error('x');")).toHaveLength(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

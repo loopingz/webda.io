@@ -13,7 +13,7 @@ const packageNameCache = new Map<string, string | undefined>();
  */
 export function packageOf(fileName: string): string | undefined {
   let folder = dirname(fileName);
-  while (folder.length > 2) {
+  for (;;) {
     if (packageNameCache.has(folder)) return packageNameCache.get(folder);
     const manifest = join(folder, "package.json");
     if (existsSync(manifest)) {
@@ -27,8 +27,7 @@ export function packageOf(fileName: string): string | undefined {
       return name;
     }
     const parent = dirname(folder);
-    if (parent === folder) break;
+    if (parent === folder) return undefined;
     folder = parent;
   }
-  return undefined;
 }

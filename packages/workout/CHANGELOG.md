@@ -24,6 +24,23 @@
   * devDependencies
     * @webda/tsc-esm bumped from ^1.2.0 to ^1.3.0
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/workout-v4.0.0-rc.2...workout-v4.0.0-rc.3) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **workout,core:** a value of the logs may be a marker, the next lines of a message start with ` |`, and the log files have the mode `0600`: set `mode` when another account reads them.
+
+### Features
+
+* **dx:** enforce strict TypeScript across all packages, eliminate [@ts-ignore](https://github.com/ts-ignore), and add source-level Vitest DX ([#1427](https://github.com/loopingz/webda.io/issues/1427)) ([8dc0617](https://github.com/loopingz/webda.io/commit/8dc0617c344e20f850ff8b69e63896e3ee327f10))
+* **workout,core:** remove credentials and personal data from the logs ([#1338](https://github.com/loopingz/webda.io/issues/1338)) ([6c7f53b](https://github.com/loopingz/webda.io/commit/6c7f53b0030dd73aaa493db8562fbcf1067c6ad4))
+
+
+### Bug Fixes
+
+* **compiler:** print every compile error before the build exits ([#1299](https://github.com/loopingz/webda.io/issues/1299)) ([d848bc6](https://github.com/loopingz/webda.io/commit/d848bc6c016ee733384f0223c105a692045b2494))
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/workout-v4.0.0-rc.1...workout-v4.0.0-rc.2) (2026-12-12)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/decorators-v4.0.0-rc.1...decorators-v4.0.0-rc.2) (2027-01-02)
+
+
+### Features
+
+* **dx:** enforce strict TypeScript across all packages, eliminate [@ts-ignore](https://github.com/ts-ignore), and add source-level Vitest DX ([#1427](https://github.com/loopingz/webda.io/issues/1427)) ([8dc0617](https://github.com/loopingz/webda.io/commit/8dc0617c344e20f850ff8b69e63896e3ee327f10))
+
 ## [4.0.0-rc.1](https://github.com/loopingz/webda.io/compare/decorators-v4.0.0-beta.6...decorators-v4.0.0-rc.1) (2026-11-14)
 
 

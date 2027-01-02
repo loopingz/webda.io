@@ -1,5 +1,37 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/versioning-v4.0.0-rc.2...versioning-v4.0.0-rc.3) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **models:** the JSON form and the copies of these objects no longer hold these attributes, and the password of the Authentication.PasswordCreate and PasswordUpdate events is a fingerprint of the hash.
+* **versioning,offline:** patch() refuses a delta that diff() cannot have produced, and documents over the size and depth limits are refused.
+
+### Features
+
+* **models:** keep critical attributes out of what travels with an object ([#1390](https://github.com/loopingz/webda.io/issues/1390)) ([37c1d75](https://github.com/loopingz/webda.io/commit/37c1d750b3484197baa58fdc12721ab14cb76ad2))
+* SafeRegExp migration, complete deps:graph coverage, and ESLint warning burn-down ([#1453](https://github.com/loopingz/webda.io/issues/1453)) ([d1862a1](https://github.com/loopingz/webda.io/commit/d1862a1ab40cbc48e8991207ffffef8a57b6ab8c))
+
+
+### Bug Fixes
+
+* **versioning,offline:** check a delta against its document and bound its cost ([#1340](https://github.com/loopingz/webda.io/issues/1340)) ([2ff3942](https://github.com/loopingz/webda.io/commit/2ff39422eaf6d5b5d8b566d0b3934dd063e32fd7))
+* **versioning:** do not confuse document keys with Object.prototype members ([#1264](https://github.com/loopingz/webda.io/issues/1264)) ([53141a3](https://github.com/loopingz/webda.io/commit/53141a3d97190e770c0110ac31269a2c8259b44a))
+* **versioning:** reverse() gives back the texts inside a replaced array item ([#1350](https://github.com/loopingz/webda.io/issues/1350)) ([ca7558e](https://github.com/loopingz/webda.io/commit/ca7558ecd5a782c08f21c38d2372d08f05716be7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/core bumped to 4.0.0-rc.3
+    * @webda/models bumped to 4.0.0-rc.3
+    * @webda/test bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/core bumped to 4.0.0-rc.3
+    * @webda/models bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/versioning-v4.0.0-rc.1...versioning-v4.0.0-rc.2) (2026-12-12)
 
 

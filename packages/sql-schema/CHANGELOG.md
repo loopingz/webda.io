@@ -1,5 +1,21 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/sql-schema-v4.0.0-rc.2...sql-schema-v4.0.0-rc.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **models,core:** let correct application code compile without a cast ([#1419](https://github.com/loopingz/webda.io/issues/1419)) ([d51cda5](https://github.com/loopingz/webda.io/commit/d51cda5f21c217bb5afae2ef3e9146e8e8830f99))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @webda/models bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/models bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/sql-schema-v4.0.0-rc.1...sql-schema-v4.0.0-rc.2) (2026-12-12)
 
 

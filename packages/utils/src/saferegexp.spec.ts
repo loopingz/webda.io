@@ -82,9 +82,9 @@ class CountedRegExp extends SafeRegExp {
   }
 
   /** @override */
-  protected follow(list: number[], from: number, atStart: boolean, atEnd: boolean): void {
+  protected follow(list: Int32Array, count: number, from: number, atStart: boolean, atEnd: boolean): number {
     CountedRegExp.work.followed++;
-    super.follow(list, from, atStart, atEnd);
+    return super.follow(list, count, from, atStart, atEnd);
   }
 }
 

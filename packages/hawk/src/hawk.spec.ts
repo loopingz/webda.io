@@ -629,17 +629,20 @@ class HawkServiceTest extends WebdaApplicationTest {
       return follow.apply(this, args);
     };
     try {
-      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(2048)), false);
-      assert.strictEqual(await this.service.checkOPTIONS(`${"a".repeat(2047)}!`), false);
+      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(512)), false);
+      assert.strictEqual(await this.service.checkOPTIONS(`${"a".repeat(511)}!`), false);
       // Every pattern is tested by the engine that follows each of its instructions at most once for a character
       assert.strictEqual(work.tests, 2 * patterns.length);
       const size = patterns
-        .map(pattern => (useKeyPattern(pattern.substring("regexp://".length)) as any).operations.length)
+        .map(pattern => (useKeyPattern(pattern.substring("regexp://".length), true) as any).operations.length)
         .reduce((total, instructions) => total + instructions, 0);
-      assert.ok(work.followed > 0 && work.followed <= 2 * size * 2049, `${work.followed} instructions followed`);
-      // An origin longer than any real one is not read
+      assert.ok(work.followed > 0 && work.followed <= 2 * size * 513, `${work.followed} instructions followed`);
+      // An origin longer than any real one is refused before testing patterns
+      work.tests = 0;
       work.followed = 0;
+      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(2048)), false);
       assert.strictEqual(await this.service.checkOPTIONS("a".repeat(100_000)), false);
+      assert.strictEqual(work.tests, 0);
       assert.strictEqual(work.followed, 0);
     } finally {
       engine.test = testPattern;

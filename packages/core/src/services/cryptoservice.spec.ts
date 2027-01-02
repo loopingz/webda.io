@@ -977,6 +977,10 @@ class CryptoServiceParametersChangeTest extends WebdaApplicationTest {
       assert.match(await change({ keysEncrypter: null }), /WARN .*The keys are stored in clear in the registry/);
       assert.strictEqual(crypto.current, first);
       assert.ok(await readable());
+      // Passing the application path directly falls back to the filename when computing relative path
+      await assert.rejects(() =>
+        CryptoService.encryptConfigurationFile(useApplication().getPath(), undefined, false, true)
+      );
     } finally {
       await changeParameters({});
       rmSync(dir, { recursive: true, force: true });

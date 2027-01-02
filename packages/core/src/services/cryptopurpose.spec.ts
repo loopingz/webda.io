@@ -974,6 +974,10 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
       await useRegistry().setAttribute("keys", `key_${first}`, stored);
       // Another encrypter: with the migration step
       await assert.rejects(
+        () => (<any>reader).unwrapKey(first, { ...stored, wrapped: "none:abc" }),
+        /it is wrapped by 'none'/
+      );
+      await assert.rejects(
         async () => (await this.newService({ keysEncrypter: "vault2" })).init(),
         /it is wrapped by 'vault', not by 'vault2'/
       );

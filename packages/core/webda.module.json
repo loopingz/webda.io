@@ -186,7 +186,7 @@
         "type": "object",
         "title": "BinaryService"
       },
-      "Configuration": "lib/services/binary.service:BinaryParameters",
+      "Configuration": "lib/services/binary/helpers:BinaryParameters",
       "operations": {}
     },
     "Webda/ClientCertificateFilter": {
@@ -10611,7 +10611,7 @@
     },
     "Webda/Binary": {
       "Identifier": "Webda/Binary",
-      "Import": "lib/services/binary.service:Binary",
+      "Import": "lib/services/binary/behaviors:Binary",
       "Actions": {
         "delete": {
           "rest": {
@@ -10695,7 +10695,7 @@
     },
     "Webda/BinariesImpl": {
       "Identifier": "Webda/BinariesImpl",
-      "Import": "lib/services/binary.service:BinariesImpl",
+      "Import": "lib/services/binary/behaviors:BinariesImpl",
       "Actions": {
         "attach": {
           "rest": {

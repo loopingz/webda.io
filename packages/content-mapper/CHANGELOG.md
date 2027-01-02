@@ -1,5 +1,67 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/content-mapper-v4.0.0-rc.2...content-mapper-v4.0.0-rc.3) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **models:** read models read-only and save only what changed on an editable one ([#1391](https://github.com/loopingz/webda.io/issues/1391))
+* **models:** the JSON form and the copies of these objects no longer hold these attributes, and the password of the Authentication.PasswordCreate and PasswordUpdate events is a fingerprint of the hash.
+* **core:** AsyncAction.checkAct() is named requireAct(): the framework itself calls it, and checkAct() is the name of a hook of Webda 3.
+* **workflow:** the code that sends a signal by its key alone must name its target: update the senders first. Launching a flow asks for a signed-in user or application, unless the flow is `public`.
+* **core,compiler:** a subclass of a filter now refuses requests, and an entry of `services` that cannot be loaded stops the start. Use `healthPath` for the readiness probe only.
+* **core:** build the modules again and read the warnings of the start. An application without `webda.namespace` serves its own models, and no longer the ones of the framework.
+* **core:** the API contracts of a model that declares the return type of its `toDTO()` or `toJSON()` follow it.
+* **core:** a rule that names an operation that is not registered stops the start of the application.
+* **content-mapper:** keep the declaration of an attribute that gets an accessor ([#1308](https://github.com/loopingz/webda.io/issues/1308))
+* an unannotated __name attribute is sent to clients and an unannotated _name one is accepted from them: run `webdac code --module visibility`. stripPrivateFields(), getClientWritableAttributes() and the fourth argument of JSONUtils.stringify() are removed. ctx.write(model) sends its toDTO(). gRPC messages keep their _name attributes. A __name attribute is exposed as _name in GraphQL. InvitationService refuses an attribute a client can set.
+* the `_` attributes of the framework models (`_user`, `_avatar`...) leave their Input schema and the `__` ones (`__profile`, `__data`...) their Input and Output schemas. The generated contracts (OpenAPI, gRPC) change accordingly.
+* **core:** use Schema defaults directly and resolve x-webda-default templates ([#1252](https://github.com/loopingz/webda.io/issues/1252))
+* **core:** parameters documented with a literal @default now get that value when not configured, where they could be undefined before. loadParameters() is removed from the services that defined it, and loadParametersGenerator is no longer exported by @webda/content-mapper.
+
+### Features
+
+* [@server](https://github.com/server)Only attributes, and annotations for the _ and __ prefixes ([#1261](https://github.com/loopingz/webda.io/issues/1261)) ([2101538](https://github.com/loopingz/webda.io/commit/2101538b1dbd599efea00c9ff49d6f0b1a0aa287))
+* **core:** apply literal [@default](https://github.com/default) values to service parameters ([#1249](https://github.com/loopingz/webda.io/issues/1249)) ([f174882](https://github.com/loopingz/webda.io/commit/f174882930e96cb552282dbea7baa0578a53723a))
+* **core:** keep models and operations out of the domain with @Restrict ([#1276](https://github.com/loopingz/webda.io/issues/1276)) ([c8bbd7b](https://github.com/loopingz/webda.io/commit/c8bbd7b6d0b87225493089925b001d7fe4ecd277))
+* **core:** use Schema defaults directly and resolve x-webda-default templates ([#1252](https://github.com/loopingz/webda.io/issues/1252)) ([24965a3](https://github.com/loopingz/webda.io/commit/24965a38262999c724330e8fe5a90747340c13fc))
+* **models:** [@created](https://github.com/created)At and [@updated](https://github.com/updated)At attributes set by the repository ([#1272](https://github.com/loopingz/webda.io/issues/1272)) ([ac10830](https://github.com/loopingz/webda.io/commit/ac108309cb50f6c65cd391101dc04668b02f2874)), refs [#1259](https://github.com/loopingz/webda.io/issues/1259)
+* **models:** keep critical attributes out of what travels with an object ([#1390](https://github.com/loopingz/webda.io/issues/1390)) ([37c1d75](https://github.com/loopingz/webda.io/commit/37c1d750b3484197baa58fdc12721ab14cb76ad2))
+* **models:** read models read-only and save only what changed on an editable one ([#1391](https://github.com/loopingz/webda.io/issues/1391)) ([5df417c](https://github.com/loopingz/webda.io/commit/5df417c58593140cb31fe37558d0426c60dc7b83))
+* **models:** toDTOAsync() for a public form that reads other objects ([#1408](https://github.com/loopingz/webda.io/issues/1408)) ([d2fa8ca](https://github.com/loopingz/webda.io/commit/d2fa8cac242d68e4bf0ed63fb063451fff55b147))
+* SafeRegExp migration, complete deps:graph coverage, and ESLint warning burn-down ([#1453](https://github.com/loopingz/webda.io/issues/1453)) ([d1862a1](https://github.com/loopingz/webda.io/commit/d1862a1ab40cbc48e8991207ffffef8a57b6ab8c))
+* the _ and __ prefixes of an attribute mean nothing at runtime ([#1262](https://github.com/loopingz/webda.io/issues/1262)) ([45d620f](https://github.com/loopingz/webda.io/commit/45d620f3078e51a2c74872af250adb64d1f1ef73))
+
+
+### Bug Fixes
+
+* **async:** close the operations whose access rules are not known ([b0dddb8](https://github.com/loopingz/webda.io/commit/b0dddb83a3e589f922504a5e55dcc86b34725f80))
+* **compiler:** export the access rules of the operations ([b5ce394](https://github.com/loopingz/webda.io/commit/b5ce394446f4a0cced1c62ebb2980aeb4e6f03ca))
+* **compiler:** fail the build on a syntax error ([#1303](https://github.com/loopingz/webda.io/issues/1303)) ([6f8289d](https://github.com/loopingz/webda.io/commit/6f8289d4ac7355d0ad816f02dc91939139c00865))
+* **compiler:** refuse the permissionQuery option of an operation ([f5c3417](https://github.com/loopingz/webda.io/commit/f5c34172eeb230d802c5a5e4e1a6e817fd7c3b5a))
+* **content-mapper:** check the initial value of an attribute against its type ([#1304](https://github.com/loopingz/webda.io/issues/1304)) ([3eec5fa](https://github.com/loopingz/webda.io/commit/3eec5fadc91fde16d3ba4026a24643fd81bd70d2))
+* **content-mapper:** document a model that implements its own merged interface ([#1281](https://github.com/loopingz/webda.io/issues/1281)) ([f2e386d](https://github.com/loopingz/webda.io/commit/f2e386d72db938245e2d0352a0b4c8bcb39631cb))
+* **content-mapper:** escape a query template after a comma or an assignment ([7c87a67](https://github.com/loopingz/webda.io/commit/7c87a677a0f424ef9b206fa514522973e380b9e7))
+* **content-mapper:** escape the query templates written inside of an expression ([e237f92](https://github.com/loopingz/webda.io/commit/e237f92fc637c5758d212e32b3800fd169dac52b))
+* **content-mapper:** give Vite the source map of the rewritten sources ([#1306](https://github.com/loopingz/webda.io/issues/1306)) ([fad4271](https://github.com/loopingz/webda.io/commit/fad427111c6b793649511cdc72f8fa2ea12fc5ac))
+* **content-mapper:** keep the declaration of an attribute that gets an accessor ([#1308](https://github.com/loopingz/webda.io/issues/1308)) ([c576768](https://github.com/loopingz/webda.io/commit/c576768c9de68cc01ef0982ebb358eea5b63528e))
+* **content-mapper:** open the schema of an intersection with an index signature ([#1274](https://github.com/loopingz/webda.io/issues/1274)) ([5a8b8ec](https://github.com/loopingz/webda.io/commit/5a8b8ec8eeb0a71149ddc2b56b9f3af5a3cfa59c)), refs [#1259](https://github.com/loopingz/webda.io/issues/1259)
+* **content-mapper:** read nullable relations, stored initialisers and same-name types, or fail the build ([#1415](https://github.com/loopingz/webda.io/issues/1415)) ([a3a7c78](https://github.com/loopingz/webda.io/commit/a3a7c78f7476393c47a3ff1cb44dec32cb6e6cfa))
+* **content-mapper:** refuse a value interpolated between quotes in a query ([a7f8b9a](https://github.com/loopingz/webda.io/commit/a7f8b9a875b2e3dc9e6bbc5d3f512862d38a22f0))
+* **content-mapper:** report build diagnostics at their position in the source ([#1300](https://github.com/loopingz/webda.io/issues/1300)) ([d33fdc0](https://github.com/loopingz/webda.io/commit/d33fdc0930a368029af8087a484c146f2fefd5ba))
+* **content-mapper:** type optional relation setter instances without undefined ([#1238](https://github.com/loopingz/webda.io/issues/1238)) ([c3f27ba](https://github.com/loopingz/webda.io/commit/c3f27badc7fc5483688144910aa2bed05e97378c))
+* **core,compiler:** do not serve requests without a configured protection ([#1365](https://github.com/loopingz/webda.io/issues/1365)) ([2d0eed6](https://github.com/loopingz/webda.io/commit/2d0eed62aaa0b2144580da7f8521cfc0387851d6))
+* **core,content-mapper:** retry a refused configuration, scope nested calls, bound stop and resolve relations by symbol ([#1438](https://github.com/loopingz/webda.io/issues/1438)) ([56aa031](https://github.com/loopingz/webda.io/commit/56aa0319a3b4db396f7f61c0a14747c3fb0b4316))
+* **core:** apply every exclusion and every permission rule of a model ([#1361](https://github.com/loopingz/webda.io/issues/1361)) ([98d4bf9](https://github.com/loopingz/webda.io/commit/98d4bf98a6b551303eed76c2d00f118509053f1f))
+* **core:** apply the access options of a model action ([#1295](https://github.com/loopingz/webda.io/issues/1295)) ([f2bfee6](https://github.com/loopingz/webda.io/commit/f2bfee6c7e609e903514f5d950f4803b4698e86d))
+* **core:** limit a client query to the attributes the model returns ([#1307](https://github.com/loopingz/webda.io/issues/1307)) ([17e6eb6](https://github.com/loopingz/webda.io/commit/17e6eb663ce47a9c6c0f97e75c290a40435deef3))
+* **core:** refuse to register an operation with a permissionQuery ([0654b0c](https://github.com/loopingz/webda.io/commit/0654b0c26dd7be1b6be4c88723a3138f1b1b53fb))
+* **core:** refuse to start on a rule that names no operation ([#1314](https://github.com/loopingz/webda.io/issues/1314)) ([eb15a47](https://github.com/loopingz/webda.io/commit/eb15a470e064f161a5010a24857629bb7c85c374))
+* **core:** report the Webda 3 settings and follow a configuration change only through parameters.with() ([#1386](https://github.com/loopingz/webda.io/issues/1386)) ([ac53213](https://github.com/loopingz/webda.io/commit/ac532133a6a3d5cd85d4929b4c78d8f87b885df9))
+* **models,core,content-mapper:** constructors, relations and toDTO without a cast, private attributes server-only ([#1433](https://github.com/loopingz/webda.io/issues/1433)) ([76aa1a8](https://github.com/loopingz/webda.io/commit/76aa1a89defac8e283f940bf0a3d951c04b5c1bb))
+* **models:** accept the key of the linked object in the items of a list of links ([#1403](https://github.com/loopingz/webda.io/issues/1403)) ([6a3e791](https://github.com/loopingz/webda.io/commit/6a3e791f0c235cd9f2011d53c4ce58335a13ced9)), refs [#1110](https://github.com/loopingz/webda.io/issues/1110)
+* **workflow:** keep the rights of the launcher and name the target of a signal ([#1372](https://github.com/loopingz/webda.io/issues/1372)) ([64b1dca](https://github.com/loopingz/webda.io/commit/64b1dcad0e7181ad4e5586b1e3668118e2a49927))
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/content-mapper-v4.0.0-rc.1...content-mapper-v4.0.0-rc.2) (2026-12-12)
 
 

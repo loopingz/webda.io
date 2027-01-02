@@ -1,5 +1,52 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/debug-v4.0.0-rc.2...debug-v4.0.0-rc.3) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** declare the defaults of the service parameters with @default only ([#1392](https://github.com/loopingz/webda.io/issues/1392))
+* **core:** AsyncAction.checkAct() is named requireAct(): the framework itself calls it, and checkAct() is the name of a hook of Webda 3.
+* **core,debug:** in YAML, the real secret replaces the encrypted text that the service used: the sessions end, and what was encrypted with the former text needs it. `webda package --config-only` needs `-o <file>` outside a terminal.
+* **core:** build the modules again and read the warnings of the start. An application without `webda.namespace` serves its own models, and no longer the ones of the framework.
+* **workout,core:** a value of the logs may be a marker, the next lines of a message start with ` |`, and the log files have the mode `0600`: set `mode` when another account reads them.
+* **core:** declare the package of each service in `dependencies`, and package the applications again. Two packages with the same type stop the start and the build.
+
+### Features
+
+* SafeRegExp migration, complete deps:graph coverage, and ESLint warning burn-down ([#1453](https://github.com/loopingz/webda.io/issues/1453)) ([d1862a1](https://github.com/loopingz/webda.io/commit/d1862a1ab40cbc48e8991207ffffef8a57b6ab8c))
+* **workout,core:** remove credentials and personal data from the logs ([#1338](https://github.com/loopingz/webda.io/issues/1338)) ([6c7f53b](https://github.com/loopingz/webda.io/commit/6c7f53b0030dd73aaa493db8562fbcf1067c6ad4))
+
+
+### Bug Fixes
+
+* **async:** close the operations whose access rules are not known ([b0dddb8](https://github.com/loopingz/webda.io/commit/b0dddb83a3e589f922504a5e55dcc86b34725f80))
+* **core,debug:** mask the secrets, decrypt the YAML ones and debug on this machine only ([#1381](https://github.com/loopingz/webda.io/issues/1381)) ([c58ea93](https://github.com/loopingz/webda.io/commit/c58ea936eb4c034d8d883f7144534b5830e0029a))
+* **core:** apply every exclusion and every permission rule of a model ([#1361](https://github.com/loopingz/webda.io/issues/1361)) ([98d4bf9](https://github.com/loopingz/webda.io/commit/98d4bf98a6b551303eed76c2d00f118509053f1f))
+* **core:** load only the modules of the declared dependencies ([#1336](https://github.com/loopingz/webda.io/issues/1336)) ([2b04bec](https://github.com/loopingz/webda.io/commit/2b04bec7ca38be02b3a2bf16c107b0ef3fc45797))
+* **core:** refuse to register an operation with a permissionQuery ([0654b0c](https://github.com/loopingz/webda.io/commit/0654b0c26dd7be1b6be4c88723a3138f1b1b53fb))
+* **core:** report the Webda 3 settings and follow a configuration change only through parameters.with() ([#1386](https://github.com/loopingz/webda.io/issues/1386)) ([ac53213](https://github.com/loopingz/webda.io/commit/ac532133a6a3d5cd85d4929b4c78d8f87b885df9))
+* **debug:** do not start the terminal UI without a terminal ([#1268](https://github.com/loopingz/webda.io/issues/1268)) ([07300c7](https://github.com/loopingz/webda.io/commit/07300c737aa01f49abe31c38d5964478bdbc90db)), refs [#1255](https://github.com/loopingz/webda.io/issues/1255)
+
+
+### Code Refactoring
+
+* **core:** declare the defaults of the service parameters with [@default](https://github.com/default) only ([#1392](https://github.com/loopingz/webda.io/issues/1392)) ([b3c97f6](https://github.com/loopingz/webda.io/commit/b3c97f69d6c4e5810787be05f0cbbb0ba3e2d028))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/utils bumped to 4.0.0-rc.3
+    * @webda/workout bumped to 4.0.0-rc.3
+  * devDependencies
+    * @webda/compiler bumped to 4.0.0-rc.3
+    * @webda/core bumped to 4.0.0-rc.3
+    * @webda/test bumped to 4.0.0-rc.3
+  * peerDependencies
+    * @webda/core bumped from ^4.0.0-beta.1 to ^4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/debug-v4.0.0-rc.1...debug-v4.0.0-rc.2) (2026-12-12)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "@webda/core",
-  "version": "4.0.0-rc.2",
+  "version": "4.0.0-rc.3",
   "description": "Core runtime and framework for Webda.io — DDD, DI, multi-transport operations, security, and deployments",
   "keywords": [
     "webda",

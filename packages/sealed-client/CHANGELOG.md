@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.0.0-rc.3](https://github.com/loopingz/webda.io/compare/sealed-client-v4.0.0-rc.2...sealed-client-v4.0.0-rc.3) (2027-01-02)
+
+
+### Features
+
+* SafeRegExp migration, complete deps:graph coverage, and ESLint warning burn-down ([#1453](https://github.com/loopingz/webda.io/issues/1453)) ([d1862a1](https://github.com/loopingz/webda.io/commit/d1862a1ab40cbc48e8991207ffffef8a57b6ab8c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @webda/core bumped to 4.0.0-rc.3
+
 ## [4.0.0-rc.2](https://github.com/loopingz/webda.io/compare/sealed-client-v4.0.0-rc.1...sealed-client-v4.0.0-rc.2) (2026-12-12)
 
 

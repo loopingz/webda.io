@@ -179,15 +179,23 @@ jobs:
         if: matrix.shard == 'others'
 
       - name: Install dependencies
-        run: pnpm install
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            # Daily scheduled runs resolve fresh ^ ranges to catch breaking upstream releases early
+            rm -f pnpm-lock.yaml && pnpm install --no-frozen-lockfile
+          else
+            pnpm install --frozen-lockfile
+          fi
 
       # What the build writes only depends on these trees: a job that is run again, and a commit that changes none of
       # them, take it from the cache
       - name: Identify the sources of the build
+        if: github.event_name != 'schedule'
         id: sources
         run: echo "key=$(git rev-parse HEAD:packages HEAD:sample-app HEAD:sample-apps HEAD:package.json HEAD:pnpm-lock.yaml | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the build
+        if: github.event_name != 'schedule'
         id: build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -206,12 +214,12 @@ jobs:
 
       # Every file that the build wrote, before the tests write theirs. One shard saves it: they all build the same
       - name: Pack the build
-        if: steps.build-cache.outputs.cache-hit != 'true' && matrix.shard == 'core'
+        if: github.event_name != 'schedule' && steps.build-cache.outputs.cache-hit != 'true' && matrix.shard == 'core'
         run: |
           git ls-files --others -z -- packages sample-app sample-apps | grep -zv '/node_modules/' | tar --null -T - -cf build-output.tar
 
       - name: Save the build
-        if: steps.build-cache.outputs.cache-hit != 'true' && matrix.shard == 'core'
+        if: github.event_name != 'schedule' && steps.build-cache.outputs.cache-hit != 'true' && matrix.shard == 'core'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build-output.tar

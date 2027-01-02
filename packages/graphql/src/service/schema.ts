@@ -838,8 +838,8 @@ export function generateSchema(this: any) {
         const fieldsMap: Record<string, (evt: unknown) => unknown> = {};
         const authorized = (event: string) => (services[i] as any)?.authorizeClientEvent?.(event, context) !== false;
         await refreshSessionRoles(context);
-        (info.fieldNodes[0].selectionSet?.selections || [])
-          .filter(node => node.kind === "Field")
+        info.fieldNodes[0]
+          .selectionSet!.selections.filter(node => node.kind === "Field")
           .map(n => (<FieldNode>n).name.value)
           .filter(authorized)
           .forEach(
@@ -872,7 +872,7 @@ export function generateSchema(this: any) {
       subscribe: async (_source, args2, context, info) => {
         const iterators: Record<string, unknown> = {};
         const opened = new Map<string, () => unknown>();
-        for (const field of (info.fieldNodes[0].selectionSet?.selections || []).filter(node => node.kind === "Field")) {
+        for (const field of info.fieldNodes[0].selectionSet!.selections.filter(node => node.kind === "Field")) {
           const name = (<FieldNode>field).name.value;
           // A field without a subscription (`__typename`) has nothing to merge. The subscription is taken from the
           // schema, not from the field definitions: it sanitizes its arguments

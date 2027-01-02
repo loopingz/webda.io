@@ -73,7 +73,7 @@ export function commandArg(ctx: AnalysisContext, param: any): CommandArgDefiniti
  */
 export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Record<string, CommandDefinition> {
   const commands: Record<string, CommandDefinition> = {};
-  for (const member of cls.members ?? []) {
+  for (const member of cls.members) {
     if (!is.isMethodDeclaration(member)) continue;
     const decorator = decoratorsOf(member).find(candidate => {
       const name = decoratorName(ctx, candidate);
@@ -82,7 +82,7 @@ export function buildCommands(ctx: AnalysisContext, cls: ClassDeclaration): Reco
     if (!decorator || !is.isCallExpression(decorator.expression)) continue;
 
     const isBuild = decoratorName(ctx, decorator) === "BuildCommand";
-    const args = (decorator.expression as any).arguments ?? [];
+    const args = decorator.expression.arguments;
     let commandName: string;
     let options: any;
     if (isBuild) {

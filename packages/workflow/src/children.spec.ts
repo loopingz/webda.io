@@ -222,5 +222,18 @@ class ChildrenTest extends WorkflowTestBase {
     assert.strictEqual(done.status, "ERROR");
     assert.strictEqual(done.error!.code, "InvalidTask");
     assert.strictEqual((await this.instance(uuid)).status, "WAITING");
+    // When another worker already created the child task row, scheduleChild returns false
+    const parentInst = await this.instance(uuid);
+    const dupSpy = vi.spyOn(this.service as any, "createTask").mockResolvedValueOnce(undefined);
+    try {
+      const scheduled = await (this.service as any).scheduleChild(
+        parentInst,
+        { key: "p/dup@", operation: child.id, input: { x: 1 }, options: {} },
+        1
+      );
+      assert.strictEqual(scheduled, false);
+    } finally {
+      dupSpy.mockRestore();
+    }
   }
 }

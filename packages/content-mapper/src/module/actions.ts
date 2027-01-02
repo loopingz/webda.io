@@ -195,7 +195,7 @@ export function decoratedInstanceMethods(ctx: AnalysisContext, cls: ClassDeclara
  * @returns the method declarations, in member order
  */
 export function decoratedStaticMethods(ctx: AnalysisContext, cls: ClassDeclaration): MethodDeclaration[] {
-  return (cls.members ?? []).filter(
+  return cls.members.filter(
     (member): member is MethodDeclaration =>
       is.isMethodDeclaration(member) && isStaticMember(member) && hasOperationDecorator(ctx, member)
   );
@@ -421,10 +421,9 @@ export function behaviorIdentifier(cls: Node, namespace: string | undefined): st
   if (!tag) return undefined;
   const override = getTextOfJSDocComment(tag.comment)?.trim();
   if (override) {
-    const first = override.split(/\s+/).shift();
-    if (first) return first;
+    return override.split(/\s+/)[0];
   }
-  const className = (cls as any).name?.text ?? "";
+  const className = (cls as any).name?.text;
   if (!className) return undefined;
   return completeNamespace(className, namespace);
 }

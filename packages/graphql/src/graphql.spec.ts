@@ -2294,6 +2294,8 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       ["connection_ack", "next", "complete"]
     );
     assert.deepStrictEqual(sent[1].payload, { data: { __typename: "Query" } });
+    // Empty key short-circuits sanitizeKey without querying permissions
+    assert.strictEqual(await (this.service as any).sanitizeKey(null, "", null), "");
   }
 }
 

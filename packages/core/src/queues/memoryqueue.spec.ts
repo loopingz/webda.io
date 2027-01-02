@@ -679,46 +679,57 @@ class MemoryQueueTest extends QueueTest {
       { expire: 0.05, timeout: 0.01, maxDeliveries: 2, deadLetterQueue: "Dead" },
       "Counted"
     );
-    await this.poison(queue, dead, () => this.sleep(60));
-    assert.strictEqual(await queue.size(), 0);
-    // A storage that parses the messages gives their value
-    assert.deepStrictEqual(
-      await queue["deliver"]([{ receipt: "parsed", deliveries: 1, payload: { title: "parsed" } }]),
-      [{ ReceiptHandle: "parsed", Message: { title: "parsed" } }]
-    );
-
-    // A message that cannot be read does not hide the next ones, and is moved in its turn
-    const logs: string[] = [];
-    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
-    queue["_queue"]["broken"] = { Body: "{not json", Claimed: 0, Deliveries: 0, ReceiptHandle: "broken" };
-    await queue.sendMessage({ title: "next" });
-    for (let delivery = 1; delivery <= 2; delivery++) {
+    // The clock only moves here: a pause of the process between two receives does not end a visibility timeout
+    const now = Date.now;
+    let clock = now();
+    Date.now = () => clock;
+    const expire = () => {
+      clock += 60;
+    };
+    try {
+      await this.poison(queue, dead, async () => expire());
+      assert.strictEqual(await queue.size(), 0);
+      // A storage that parses the messages gives their value
       assert.deepStrictEqual(
-        (await queue.receiveMessage(Title)).map(msg => msg.Message),
-        [new Title("next")]
+        await queue["deliver"]([{ receipt: "parsed", deliveries: 1, payload: { title: "parsed" } }]),
+        [{ ReceiptHandle: "parsed", Message: { title: "parsed" } }]
       );
-      await this.sleep(60);
+
+      // A message that cannot be read does not hide the next ones, and is moved in its turn
+      const logs: string[] = [];
+      queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+      queue["_queue"]["broken"] = { Body: "{not json", Claimed: 0, Deliveries: 0, ReceiptHandle: "broken" };
+      await queue.sendMessage({ title: "next" });
+      for (let delivery = 1; delivery <= 2; delivery++) {
+        assert.deepStrictEqual(
+          (await queue.receiveMessage(Title)).map(msg => msg.Message),
+          [new Title("next")]
+        );
+        expire();
+      }
+      // The dead-letter queue is not there: the messages stay
+      delete useCore().getServices()["Dead"];
+      assert.deepStrictEqual(await queue.receiveMessage(), []);
+      assert.strictEqual(await queue.size(), 2);
+      useCore().getServices()["Dead"] = dead;
+      expire();
+      assert.deepStrictEqual(await queue.receiveMessage(), []);
+      assert.strictEqual(await queue.size(), 0);
+      assert.deepStrictEqual(
+        (await Promise.all([dead.receiveMessage(), dead.receiveMessage()])).flat().map(msg => msg.Message),
+        ["{not json", { title: "next" }]
+      );
+      assert.deepStrictEqual(logs, [
+        "ERROR Message broken cannot be read, it stays in the queue",
+        "ERROR Message broken cannot be read, it stays in the queue",
+        "ERROR Message broken cannot be moved to Dead, it stays in the queue",
+        `ERROR Message ${logs[3].split(" ")[2]} cannot be moved to Dead, it stays in the queue`,
+        "ERROR Message broken moved to Dead: delivered 3 times without being deleted",
+        `ERROR Message ${logs[3].split(" ")[2]} moved to Dead: delivered 3 times without being deleted`
+      ]);
+    } finally {
+      Date.now = now;
     }
-    // The dead-letter queue is not there: the messages stay
-    delete useCore().getServices()["Dead"];
-    assert.deepStrictEqual(await queue.receiveMessage(), []);
-    assert.strictEqual(await queue.size(), 2);
-    useCore().getServices()["Dead"] = dead;
-    await this.sleep(60);
-    assert.deepStrictEqual(await queue.receiveMessage(), []);
-    assert.strictEqual(await queue.size(), 0);
-    assert.deepStrictEqual(
-      (await Promise.all([dead.receiveMessage(), dead.receiveMessage()])).flat().map(msg => msg.Message),
-      ["{not json", { title: "next" }]
-    );
-    assert.deepStrictEqual(logs, [
-      "ERROR Message broken cannot be read, it stays in the queue",
-      "ERROR Message broken cannot be read, it stays in the queue",
-      "ERROR Message broken cannot be moved to Dead, it stays in the queue",
-      `ERROR Message ${logs[3].split(" ")[2]} cannot be moved to Dead, it stays in the queue`,
-      "ERROR Message broken moved to Dead: delivered 3 times without being deleted",
-      `ERROR Message ${logs[3].split(" ")[2]} moved to Dead: delivered 3 times without being deleted`
-    ]);
   }
 
   @test

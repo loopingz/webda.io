@@ -433,6 +433,45 @@ class LiveConnectionTest extends WebdaApplicationTest {
   }
 
   @test
+  async aUserDeletedWhileItsStreamIsCheckedEndsTheSession() {
+    const users = new Map<string, string[]>();
+    registerUserResolver({
+      resolve: async id => {
+        const roles = users.get(id);
+        return roles && ({ getRoles: () => roles } as any);
+      }
+    });
+    const manager: any = useService("SessionManager");
+    const now = Date.now;
+    try {
+      for (const transport of ["WebSocket", "application/x-ndjson"]) {
+        const { user, headers } = await this.login("bearer");
+        users.set(user, ["admin"]);
+        const { over } = await this.start(transport, "quiet", headers);
+        users.delete(user);
+        // A round checks the session, then asks the rights again, which checks the session before it reads the roles:
+        // the read of the user that the session is checked with gets too old between these two
+        let asked = 0;
+        manager.isActive = async (...args: any[]) => {
+          const active = await Object.getPrototypeOf(manager).isActive.apply(manager, args);
+          if (++asked === 2) {
+            const at = now() + 10000;
+            Date.now = () => at;
+          }
+          return active;
+        };
+        const end = await ends(over);
+        Date.now = now;
+        assert.ok(end.includes('"message":"Session ended","code":401'), `${transport}: ${end}`);
+      }
+    } finally {
+      Date.now = now;
+      delete manager.isActive;
+      registerUserResolver(undefined);
+    }
+  }
+
+  @test
   async aConnectionThatCannotBeCheckedIsToldToComeBackLater() {
     const parameters: any = useService("SessionManager").getParameters();
     const tokens: any = useService("TokenService");
@@ -1087,14 +1126,16 @@ class LiveSessionTest extends WebdaApplicationTest {
     }
     this.elapse(11000);
     const manager: any = useService("SessionManager");
-    let checked = 0;
+    // Ten checks may be two rounds of the same user: after the clock moved by an odd number of seconds, its next
+    // round comes one second later, when the first one of the other user is due
+    const checked = new Set<any>();
     const { isActive } = manager;
     manager.isActive = async (...args: any[]) => {
-      checked++;
+      checked.add(args[0]);
       return isActive.apply(manager, args);
     };
     try {
-      const reads = await this.countReads(() => until(() => checked >= 10));
+      const reads = await this.countReads(() => until(() => checked.size >= 10));
       assert.strictEqual(reads.single, 0);
       // The user of the token, then the identifier and the user of the cookie, whatever the order
       assert.strictEqual(

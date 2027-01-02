@@ -317,18 +317,27 @@ class FileQueueUnitTest {
   async poisonMessagesAreMovedToTheDeadLetterQueue() {
     const deadDir = fs.mkdtempSync(path.join(os.tmpdir(), "fq-dead-"));
     try {
-      const dead = createFileQueue(deadDir, { expire: 0.05, timeout: 0.01, pollInterval: 5 });
+      const dead = createFileQueue(deadDir, { timeout: 0.01, pollInterval: 5 });
       const queue = createFileQueue(this.tmpDir, {
-        expire: 0.05,
         timeout: 0.01,
         pollInterval: 5,
         maxDeliveries: 2,
         deadLetterQueue: "Dead"
       });
+      // The locks are made old: with a visibility timeout short enough to wait for, a pause of the process between
+      // two receives is enough for a message to be delivered once more
+      const expire = async () => {
+        const old = new Date(Date.now() - 3600000);
+        for (const folder of [this.tmpDir, deadDir]) {
+          for (const lock of fs.readdirSync(folder).filter(file => /\.lock\.\d+$/.test(file))) {
+            fs.utimesSync(path.join(folder, lock), old, old);
+          }
+        }
+      };
       const logs: string[] = [];
       queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
       queue["getDeadLetterQueue"] = () => dead;
-      await QueueTest.prototype.poison(queue, dead, () => new Promise(resolve => setTimeout(resolve, 60)));
+      await QueueTest.prototype.poison(queue, dead, expire);
       assert.strictEqual(logs.length, 1);
       assert.match(logs[0], /^ERROR Message .* moved to Dead: delivered 2 times without being deleted$/);
       // Nothing is left of the messages, their locks and their counters

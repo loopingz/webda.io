@@ -21,6 +21,7 @@ import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import * as Hawk from "hawk";
 import { ApiKey } from "./apikey.model.js";
+import { useKeyPattern } from "./credentials.js";
 import { HawkService, HawkServiceParameters } from "./hawk.service.js";
 import { HawkNonce } from "./hawknonce.model.js";
 
@@ -609,14 +610,44 @@ class HawkServiceTest extends WebdaApplicationTest {
   @test
   async aPreflightIsAnsweredInBoundedTime() {
     // Accepted by a check on the text of the pattern, and 85 seconds for one preflight with a backtracking engine
-    await ApiKey.ref("mykey").patch({
-      origins: ["regexp://.{0,300}.{0,300}.{0,300}x", "regexp://(a|aa)+", "regexp://https://(\\d{1,3}\\.){3}\\d{1,3}"]
-    } as any);
-    const started = Date.now();
-    assert.strictEqual(await this.service.checkOPTIONS("b".repeat(2048)), false);
-    assert.strictEqual(await this.service.checkOPTIONS(`${"a".repeat(2047)}!`), false);
-    assert.strictEqual(await this.service.checkOPTIONS("a".repeat(100_000)), false);
-    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started}ms`);
+    const patterns = [
+      "regexp://.{0,300}.{0,300}.{0,300}x",
+      "regexp://(a|aa)+",
+      "regexp://https://(\\d{1,3}\\.){3}\\d{1,3}"
+    ];
+    await ApiKey.ref("mykey").patch({ origins: patterns } as any);
+    // The work is counted: a duration depends on the machine, and on what else it runs
+    const engine: any = SafeRegExp.prototype;
+    const { test: testPattern, follow } = engine;
+    const work = { tests: 0, followed: 0 };
+    engine.test = function counted(...args: any[]) {
+      work.tests++;
+      return testPattern.apply(this, args);
+    };
+    engine.follow = function counted(...args: any[]) {
+      work.followed++;
+      return follow.apply(this, args);
+    };
+    try {
+      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(512)), false);
+      assert.strictEqual(await this.service.checkOPTIONS(`${"a".repeat(511)}!`), false);
+      // Every pattern is tested by the engine that follows each of its instructions at most once for a character
+      assert.strictEqual(work.tests, 2 * patterns.length);
+      const size = patterns
+        .map(pattern => (useKeyPattern(pattern.substring("regexp://".length), true) as any).operations.length)
+        .reduce((total, instructions) => total + instructions, 0);
+      assert.ok(work.followed > 0 && work.followed <= 2 * size * 513, `${work.followed} instructions followed`);
+      // An origin longer than any real one is refused before testing patterns
+      work.tests = 0;
+      work.followed = 0;
+      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(2048)), false);
+      assert.strictEqual(await this.service.checkOPTIONS("a".repeat(100_000)), false);
+      assert.strictEqual(work.tests, 0);
+      assert.strictEqual(work.followed, 0);
+    } finally {
+      engine.test = testPattern;
+      engine.follow = follow;
+    }
     assert.strictEqual(await this.service.checkOPTIONS("https://192.168.1.254"), true);
   }
 

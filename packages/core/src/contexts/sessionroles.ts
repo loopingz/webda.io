@@ -13,6 +13,10 @@ type UserRoles = {
    */
   from: "user" | "session" | "failed";
   roles?: string[];
+  /**
+   * The user does not exist
+   */
+  missing?: boolean;
 };
 
 /**
@@ -168,7 +172,7 @@ async function readRoles(context: { getCurrentUser(refresh?: boolean): Promise<a
  */
 function rolesOf(user: any): UserRoles {
   if (!user) {
-    return { from: "user" };
+    return { from: "user", missing: true };
   }
   if (typeof user.getRoles !== "function") {
     return { from: "session" };
@@ -312,7 +316,12 @@ export async function refreshSessionRoles(
   if (!userId || hasAssertedRoles(session) || typeof context.getCurrentUser !== "function") {
     return session.roles;
   }
-  const { from, roles: read } = await getUserRoles(context, userId, recent?.(userId));
+  const { from, roles: read, missing } = await getUserRoles(context, userId, recent?.(userId));
+  if (missing) {
+    // Read after the session was checked, maybe with an older read of the user: on an open connection, a user
+    // deleted meanwhile is the end of the session, not a user without role
+    await checkLiveSession(context);
+  }
   if (from === "failed") {
     unread.add(session);
   } else {

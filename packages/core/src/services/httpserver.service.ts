@@ -31,7 +31,7 @@ import { useCore } from "../core/hooks.js";
 import type { Core } from "../core/core.js";
 import { runWithContext } from "../contexts/execution.js";
 import { type CertificateCheck, endCertifiedSessions, setCertificateCheck } from "../session/live.js";
-import { readFileSync, existsSync, mkdirSync, unwatchFile, watchFile } from "node:fs";
+import { readFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { AsyncResource } from "node:async_hooks";
 import { installProcessErrorHandlers, type UnhandledRejectionPolicy } from "./processerrors.js";
@@ -420,6 +420,10 @@ export class HttpServer<
   protected static crlInterval = 10000;
   /** Files of `clientCrl` being watched */
   protected crlFiles: string[] = [];
+  /** What the files of `clientCrl` were when their lists were last read */
+  protected crlState?: string;
+  /** Looks at the files of `clientCrl` */
+  protected crlTimer?: NodeJS.Timeout;
   /** Open TLS connections, when there is a `clientCrl` */
   protected tlsSockets: Set<TLSSocket> = new Set();
   /** Connections whose certificate was checked with a previous `clientCrl` */
@@ -1111,7 +1115,10 @@ export class HttpServer<
    * @throws Error when a file has no list, or a malformed or incomplete one
    */
   protected readClientCrl(params: Pick<HttpServerParameters, "clientCrl">): string[] {
-    const crl = [params.clientCrl!].flat().flatMap(file => {
+    const files = [params.clientCrl!].flat();
+    // Before they are read: a file written meanwhile is read again
+    this.crlState = this.describeClientCrl(files);
+    const crl = files.flatMap(file => {
       const content = readFileSync(file, "utf-8");
       const lists = content.match(/-----BEGIN X509 CRL-----[^-]+-----END X509 CRL-----/g);
       if (!lists) {
@@ -1125,6 +1132,25 @@ export class HttpServer<
     });
     createSecureContext({ crl });
     return crl;
+  }
+
+  /**
+   * Describe the files of `clientCrl`
+   * @param files - the files
+   * @returns what is different once one of them is written again, replaced, removed or not reachable anymore
+   */
+  protected describeClientCrl(files: string[]): string {
+    return files
+      .map(file => {
+        try {
+          const stats = statSync(file);
+          return [stats.dev, stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs].join(":");
+        } catch {
+          // Reading it tells why
+          return "";
+        }
+      })
+      .join("|");
   }
 
   /**
@@ -1150,13 +1176,20 @@ export class HttpServer<
     };
     server.on("newListener", onListener);
     this.crlFiles = [params.clientCrl].flat();
-    const options = { interval: HttpServer.crlInterval, persistent: false };
-    this.crlFiles.forEach(file => watchFile(file, options, this.reloadClientCrl));
+    // Compared with the files as they were when the lists in use were read, not as they are when the watch starts:
+    // a list replaced between the two would never be read
+    this.crlTimer = setInterval(() => {
+      if (this.describeClientCrl(this.crlFiles) !== this.crlState) {
+        this.reloadClientCrl();
+      }
+    }, HttpServer.crlInterval);
+    this.crlTimer.unref();
   }
 
   /** Stop watching the files of `clientCrl` */
   protected unwatchClientCrl(): void {
-    this.crlFiles.forEach(file => unwatchFile(file, this.reloadClientCrl));
+    clearInterval(this.crlTimer);
+    this.crlTimer = undefined;
     this.crlFiles = [];
   }
 

@@ -61,6 +61,33 @@ const SAME_AS_REGEXP: [string, string[]][] = [
   ]
 ];
 
+/**
+ * Counts what a pattern costs: a duration depends on the machine, and on what else it runs
+ */
+class CountedRegExp extends SafeRegExp {
+  /** Nodes compiled and instructions followed, by every pattern */
+  static work = { compiled: 0, followed: 0 };
+
+  /**
+   * @returns the number of instructions of the pattern
+   */
+  get size(): number {
+    return this.operations.length;
+  }
+
+  /** @override */
+  protected emit(node: any): void {
+    CountedRegExp.work.compiled++;
+    super.emit(node);
+  }
+
+  /** @override */
+  protected follow(list: Int32Array, count: number, from: number, atStart: boolean, atEnd: boolean): number {
+    CountedRegExp.work.followed++;
+    return super.follow(list, count, from, atStart, atEnd);
+  }
+}
+
 @suite
 class SafeRegExpTest {
   @test
@@ -109,10 +136,10 @@ class SafeRegExpTest {
     assert.strictEqual(SafeRegExp.check("a+"), undefined);
     assert.strictEqual(SafeRegExp.check("a{1,50}", { maxStates: 50 })?.includes("more than 50 states"), true);
     assert.strictEqual(SafeRegExp.check("abcd", { maxPatternLength: 3 })?.includes("at most 3"), true);
-    // What reads nothing is not repeated: the pattern is compiled at once
-    const start = Date.now();
-    assert.strictEqual(new SafeRegExp("(((){4000}){4000}){4000}a").test("a"), true);
-    assert.ok(Date.now() - start < 1000);
+    // What reads nothing is not repeated: the pattern is compiled once, not 4000 times for each of its three levels
+    CountedRegExp.work.compiled = 0;
+    assert.strictEqual(new CountedRegExp("(((){4000}){4000}){4000}a").test("a"), true);
+    assert.ok(CountedRegExp.work.compiled < 20, `${CountedRegExp.work.compiled} nodes compiled`);
   }
 
   @test
@@ -134,10 +161,12 @@ class SafeRegExpTest {
       [".*.*.*.*.*x", "a".repeat(2000)],
       [".{0,200}.{0,200}.{0,200}.{0,200}x", "a".repeat(800)]
     ]) {
-      const pattern = new SafeRegExp(source);
-      const start = Date.now();
+      const pattern = new CountedRegExp(source);
+      CountedRegExp.work.followed = 0;
       assert.strictEqual(pattern.test(value), false, source);
-      assert.ok(Date.now() - start < 1000, `${source} took ${Date.now() - start}ms`);
+      // Each instruction is followed at most once for each character, and once before the first one
+      const { followed } = CountedRegExp.work;
+      assert.ok(followed <= pattern.size * (value.length + 1), `${source} followed ${followed} instructions`);
     }
   }
 

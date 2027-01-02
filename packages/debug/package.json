@@ -17,6 +17,7 @@
   "scripts": {
     "build": "webdac build && vite build --config vite.webui.config.ts",
     "build:watch": "webdac build --watch",
+    "deps:graph": "skott --showCircularDependencies --no-trackTypeOnlyDependencies --displayMode=raw -e .ts",
     "pretest": "npm run build",
     "format": "prettier --check src/**/*",
     "format:fix": "prettier --write src/**/*",

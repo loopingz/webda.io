@@ -1,4 +1,5 @@
 import {
+  WebdaError,
   AbstractMailer,
   normalizeMailboxes,
   sanitizeMailHeader,
@@ -430,7 +431,7 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
       // Compared by code: @webda/templates can be loaded twice (lib and src)
       if (err?.code === TEMPLATE_NOT_FOUND) {
         this.log("WARN", "No template found for", options.template);
-        throw new Error("Unknown mail template");
+        throw new WebdaError.CodeError("MAILER_ERROR", "Unknown mail template");
       }
       throw err;
     }

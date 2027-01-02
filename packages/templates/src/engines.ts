@@ -1,4 +1,4 @@
-import { useLog } from "@webda/core";
+import { WebdaError, useLog } from "@webda/core";
 import type { TemplateEngine } from "./itemplate.js";
 
 // Shared through globalThis so the compiled module (loaded from webda.module.json) and any other copy of the package see the same engines
@@ -13,7 +13,7 @@ const engines: Map<string, TemplateEngine> = ((globalThis as any)[REGISTRY] ??= 
  */
 export function registerTemplateEngine(name: string, engine: TemplateEngine): void {
   if (!/^[A-Za-z0-9_.-]+$/.test(name)) {
-    throw new Error(`Invalid template engine name '${name}'`);
+    throw new WebdaError.CodeError("TEMPLATES_ERROR", `Invalid template engine name '${name}'`);
   }
   if (engines.has(name) && engines.get(name) !== engine) {
     useLog("WARN", `Template engine '${name}' already registered, replacing it`);

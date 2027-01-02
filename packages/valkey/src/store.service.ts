@@ -48,7 +48,7 @@ export class ValkeyStoreParameters extends StoreParameters implements ValkeyConn
    *
    * @default 10
    */
-  maxRetries?: number;
+  maxRetries?: number = 10;
 
   /**
    * @override
@@ -56,9 +56,7 @@ export class ValkeyStoreParameters extends StoreParameters implements ValkeyConn
    * @returns this
    */
   load(params: any = {}): this {
-    super.load(params);
-    this.maxRetries ??= 10;
-    return this;
+    return super.load(params);
   }
 }
 

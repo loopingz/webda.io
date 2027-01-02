@@ -316,7 +316,6 @@ export class HttpServerParameters extends ServiceParameters {
   ): this {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
-    this.maxConnections ??= 1000;
     this.trustedProxies = parseTrustedProxies(params.trustedProxies);
     this.clientAuth ??= this.clientCa ? "optional" : "none";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;

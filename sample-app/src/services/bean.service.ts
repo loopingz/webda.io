@@ -9,7 +9,7 @@ export class BeanService extends Service {
   /** Cron job that runs every minute. */
   @Operation()
   @Cron("* * * * *")
-  async cron() {}
+  async cron(): Promise<void> {}
 }
 
 /** Bean that is not a Service subclass (intentionally invalid for testing). */
@@ -28,7 +28,7 @@ export class SampleAppGoodBean extends BeanService {
    * @param projectId - the project identifier
    */
   @Operation()
-  operation(projectId: string) {}
+  operation(projectId: string): void {}
 
   /**
    * Operation returning a numeric value.

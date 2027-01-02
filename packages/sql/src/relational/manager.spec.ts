@@ -28,6 +28,7 @@ describe("RelationalSchemaManager", () => {
       layout: {},
       log: (l, m) => logs.push(`${l} ${m}`)
     });
+    expect(() => manager.createStatements()).toThrow(/not built/);
     manager.build([user], []);
     expect(logs).toEqual(["WARN UNRESOLVED_TARGET App/User.friend: " + manager.plan!.warnings[0].message]);
     const statements: string[] = [];

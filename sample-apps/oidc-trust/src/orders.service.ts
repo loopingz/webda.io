@@ -11,18 +11,7 @@ export class OrdersParameters extends ServiceParameters {
    *
    * @default "http://localhost:18082"
    */
-  billingUrl: string;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.billingUrl ??= "http://localhost:18082";
-    return this;
-  }
+  billingUrl: string = "http://localhost:18082";
 }
 
 /**

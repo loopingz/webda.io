@@ -1,3 +1,5 @@
+import { useWorkerOutput } from "@webda/workout";
+import type { WorkerMessage } from "@webda/workout";
 import { ServiceParameters, WebdaError, useApplication, useCore, useModel, useRepository } from "@webda/core";
 import type { Application, Store } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
@@ -28,7 +30,7 @@ export class PostgresSchemaVersionsTest extends WebdaApplicationTest {
   stores: PostgresRelationalStore[] = [];
   logs: string[] = [];
   output: string[] = [];
-  consoleLog = console.log;
+  outputListener?: (msg: WorkerMessage) => void;
 
   async tweakApp(app: any) {
     await super.tweakApp(app);
@@ -42,11 +44,14 @@ export class PostgresSchemaVersionsTest extends WebdaApplicationTest {
     await this.drop();
     this.logs = [];
     this.output = [];
-    console.log = (...args: any[]) => this.output.push(args.join(" "));
+    this.outputListener = (msg: WorkerMessage) => {
+      if (msg.type === "output") this.output.push(msg.data);
+    };
+    useWorkerOutput().on("message", this.outputListener);
   }
 
   async afterEach() {
-    console.log = this.consoleLog;
+    if (this.outputListener) useWorkerOutput().off("message", this.outputListener);
     for (const store of this.stores) {
       await store.stop();
       delete useCore().getServices()[store.getName()];

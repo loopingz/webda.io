@@ -157,17 +157,20 @@ class PackagesTest {
   @test
   escapeHatch() {
     process.env.WEBDA_ALLOW_DUPLICATE_PACKAGES = "1";
-    const errors: any[] = [];
-    const original = console.error;
-    console.error = (...args: any[]) => errors.push(args);
+    const errors: string[] = [];
+    const original = process.stderr.write.bind(process.stderr);
+    (process.stderr as any).write = (chunk: any) => {
+      errors.push(String(chunk));
+      return true;
+    };
     try {
       registerWebdaPackage("@webda/dummy", "file:///a/index.js", "1.0.0");
       registerWebdaPackage("@webda/dummy", "file:///b/index.js", "2.0.0");
     } finally {
-      console.error = original;
+      process.stderr.write = original;
     }
     assert.strictEqual(errors.length, 1);
-    assert.ok(String(errors[0][0]).includes("@webda/dummy loaded twice"));
+    assert.ok(errors[0].includes("@webda/dummy loaded twice"));
     // The first copy stays registered
     assert.strictEqual(getWebdaPackages().get("@webda/dummy").url, "file:///a/index.js");
   }

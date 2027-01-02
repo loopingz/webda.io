@@ -1,6 +1,5 @@
 import {
   Service,
-  ServiceParameters,
   WebContext,
   WebdaError,
   registerOperation,
@@ -34,15 +33,6 @@ const authorization = () => useContext<WebContext>().getHttpContext()?.getUnique
 
 /** Streaming operations for the transport tests. */
 export class GrpcFixtureService extends Service {
-  /**
-   * Load parameters
-   * @param params - raw parameters
-   * @returns parameters
-   */
-  loadParameters(params: any): ServiceParameters {
-    return new ServiceParameters().load(params);
-  }
-
   /**
    * Return the text
    * @param text - text to echo

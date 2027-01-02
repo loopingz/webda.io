@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { checkOutboundUrl, type OutboundPolicy, outboundRequest } from "@webda/utils";
 import { CloudEvent, EmitterFunction, emitterFor, type Message } from "cloudevents";
 import { Filter, FilterImplementation, FiltersHelper, serializeFilters } from "./filters/index.js";
@@ -366,7 +367,7 @@ export function SubscriptionMixIn(clazz: any) {
      */
     checkSink(): void {
       if (this.protocol !== "HTTP") {
-        throw new Error("Unsupported protocol");
+        throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Unsupported protocol");
       }
       checkOutboundUrl(this.sink, this.getSinkPolicy());
     }

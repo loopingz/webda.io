@@ -1,4 +1,5 @@
 import {
+  WebdaError,
   checkOutboundPolicy,
   Command,
   type Deployer,
@@ -144,7 +145,6 @@ export class ContainerDeployerParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.tags ??= ["${git.version}"];
-    this.user ??= "1000:1000";
     this.entrypoint ??= ["node", `${this.workdir.replace(/\/+$/, "")}/node_modules/@webda/core/lib/bin/cli.js`];
     this.output ??= ".webda/oci/${deployer.name}";
     this.package ??= {};
@@ -321,7 +321,10 @@ export class ContainerDeployer<T extends ContainerDeployerParameters = Container
   async push(): Promise<string> {
     const parameters = this.getResolvedParameters();
     if (!parameters.image) {
-      throw new Error(`The '${this.getName()}' unit needs an 'image' to push to, like ghcr.io/my-org/my-app`);
+      throw new WebdaError.CodeError(
+        "OCI_ERROR",
+        `The '${this.getName()}' unit needs an 'image' to push to, like ghcr.io/my-org/my-app`
+      );
     }
     const target = parseImageReference(parameters.image);
     const image = await this.buildImage(parameters, this.resolveOutput(parameters.output), false);

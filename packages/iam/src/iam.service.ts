@@ -642,7 +642,7 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    */
   protected correctStatements(name?: string, from?: string, to?: string, remove?: boolean): PolicyStatement[] {
     if (!name || !from || (!to && !remove)) {
-      throw new Error("Use --policy <name> --from <id> with --to <ids> or --remove");
+      throw new WebdaError.CodeError("IAM_ERROR", "Use --policy <name> --from <id> with --to <ids> or --remove");
     }
     const services = useCore().getServices();
     const stored = this.storedPolicies.filter(policy => policy.name === name);
@@ -653,15 +653,18 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       findings.filter(finding => finding.rule === rule && finding.patterns.includes(from))
     );
     if (!reported.some(({ length }) => length > 0)) {
-      throw new Error(`${from} is not reported as wrong in a stored policy ${name}`);
+      throw new WebdaError.CodeError("IAM_ERROR", `${from} is not reported as wrong in a stored policy ${name}`);
     }
     const ids = remove ? [] : to!.split(",").map(id => id.trim());
     const known = [...getKnownOperations(services)];
     const wrong = ids.filter(id => !known.some(operation => iamGlobMatch(operation, id)));
-    if (wrong.length > 0) throw new Error(`${wrong.join(", ")} names no operation`);
+    if (wrong.length > 0) throw new WebdaError.CodeError("IAM_ERROR", `${wrong.join(", ")} names no operation`);
     const named = known.filter(id => iamGlobMatch(id, from));
     if (remove && named.length > 0) {
-      throw new Error(`${from} names operations, it cannot be removed: ${named.join(", ")}`);
+      throw new WebdaError.CodeError(
+        "IAM_ERROR",
+        `${from} names operations, it cannot be removed: ${named.join(", ")}`
+      );
     }
     return stored[0].statements.flatMap((statement, index) => {
       if (reported[index].length === 0) return [statement];
@@ -675,7 +678,10 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       const operations = [...new Set(statement.operations.flatMap(id => (id === from ? ids : [id])))];
       const left = expected.filter(id => !operations.some(pattern => iamGlobMatch(id, pattern)));
       if (statement.effect === "deny" && left.length > 0) {
-        throw new Error(`${label} would leave ${left.join(", ")}: name it in --to${remove ? ", not --remove" : ""}`);
+        throw new WebdaError.CodeError(
+          "IAM_ERROR",
+          `${label} would leave ${left.join(", ")}: name it in --to${remove ? ", not --remove" : ""}`
+        );
       }
       this.log("INFO", `${label}: ${statement.operations.join(", ")} becomes ${operations.join(", ") || "nothing"}`);
       if (statement.effect === "deny" && remove) {

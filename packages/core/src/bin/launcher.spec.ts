@@ -62,7 +62,7 @@ class LauncherTest {
         throw new Error("exit");
       }
     }) as any);
-    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
       vi.resetModules();
       await import("./launcher.js").catch(err => {

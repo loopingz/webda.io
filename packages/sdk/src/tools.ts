@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -66,7 +67,7 @@ const MAVEN = "https://repo1.maven.org/maven2";
  * @returns the name
  */
 function named(names: Record<string, string>, value: string, kind: string): string {
-  if (!names[value]) throw new Error(`No download for the ${kind} '${value}'`);
+  if (!names[value]) throw new WebdaError.CodeError("SDK_ERROR", `No download for the ${kind} '${value}'`);
   return names[value];
 }
 
@@ -120,11 +121,12 @@ export function toolOf(
 ): Tool {
   const [number, given] = version.split("@", 2);
   if (!/^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(number) || version.split("@").length > 2) {
-    throw new Error(`Invalid version '${version}' for ${name}`);
+    throw new WebdaError.CodeError("SDK_ERROR", `Invalid version '${version}' for ${name}`);
   }
   const digests = given === undefined ? [] : given.split(",").map(digest => digest.trim().toLowerCase());
   if (digests.some(digest => !/^sha256:[0-9a-f]{64}$/.test(digest))) {
-    throw new Error(
+    throw new WebdaError.CodeError(
+      "SDK_ERROR",
       `Invalid digest in '${version}' for ${name}: expected ${number}@sha256:<64 hexadecimal characters>`
     );
   }
@@ -135,7 +137,8 @@ export function toolOf(
     sha256.push(TOOL_DIGESTS[located.file]);
   }
   if (!sha256.length) {
-    throw new Error(
+    throw new WebdaError.CodeError(
+      "SDK_ERROR",
       `The SHA-256 of ${located.file} is not known: give it with the version, '${number}@sha256:<digest of the file>'`
     );
   }
@@ -159,7 +162,7 @@ export function toolsCache(env: Record<string, string | undefined> = process.env
  */
 async function download(fetcher: typeof fetch, url: string): Promise<Buffer> {
   const response = await fetcher(url, { redirect: "follow" });
-  if (!response.ok) throw new Error(`Cannot download ${url}: HTTP ${response.status}`);
+  if (!response.ok) throw new WebdaError.CodeError("SDK_ERROR", `Cannot download ${url}: HTTP ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
 
@@ -184,14 +187,17 @@ export async function fetchTool(
   if (existsSync(path)) {
     const kept = digest(readFileSync(path));
     if (!tool.sha256.includes(kept)) {
-      throw new Error(`${path} is not the file that was downloaded (sha256 ${kept}): remove it to download it again`);
+      throw new WebdaError.CodeError(
+        "SDK_ERROR",
+        `${path} is not the file that was downloaded (sha256 ${kept}): remove it to download it again`
+      );
     }
     return path;
   }
   const content = await download(fetcher, tool.url);
   const actual = digest(content);
   if (!tool.sha256.includes(actual)) {
-    throw new Error(`${tool.url} does not have the expected SHA-256 (it has ${actual})`);
+    throw new WebdaError.CodeError("SDK_ERROR", `${tool.url} does not have the expected SHA-256 (it has ${actual})`);
   }
   // For the user alone: what is kept there is run
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });

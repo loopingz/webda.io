@@ -1,4 +1,5 @@
 import {
+  WebdaError,
   Command,
   OperationsTransport,
   OperationsTransportParameters,
@@ -274,7 +275,10 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     if (this.parameters.authenticator) {
       const service = useService(this.parameters.authenticator as any) as unknown as McpAuthenticator;
       if (typeof service?.authenticate !== "function") {
-        throw new Error(`MCP authenticator '${this.parameters.authenticator}' must implement authenticate(ctx)`);
+        throw new WebdaError.CodeError(
+          "MCP_ERROR",
+          `MCP authenticator '${this.parameters.authenticator}' must implement authenticate(ctx)`
+        );
       }
       this.authenticator = service;
       if (typeof this.parameters.url === "string") {

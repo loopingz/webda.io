@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 /**
  * Registry host of Docker Hub, as written in image references
  */
@@ -41,7 +42,7 @@ export interface ImageReference {
 export function parseImageReference(reference: string): ImageReference {
   let rest = reference.trim();
   if (!rest) {
-    throw new Error("Empty image reference");
+    throw new WebdaError.CodeError("OCI_ERROR", "Empty image reference");
   }
   let digest: string | undefined;
   const at = rest.indexOf("@");
@@ -49,7 +50,7 @@ export function parseImageReference(reference: string): ImageReference {
     digest = rest.substring(at + 1);
     rest = rest.substring(0, at);
     if (!/^[a-z0-9]+(?:[.+_-][a-z0-9]+)*:[a-zA-Z0-9=_-]+$/.test(digest)) {
-      throw new Error(`Invalid digest in image reference '${reference}'`);
+      throw new WebdaError.CodeError("OCI_ERROR", `Invalid digest in image reference '${reference}'`);
     }
   }
   let tag: string | undefined;
@@ -75,10 +76,10 @@ export function parseImageReference(reference: string): ImageReference {
     rest = `library/${rest}`;
   }
   if (!/^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:\/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*$/.test(rest)) {
-    throw new Error(`Invalid repository '${rest}' in image reference '${reference}'`);
+    throw new WebdaError.CodeError("OCI_ERROR", `Invalid repository '${rest}' in image reference '${reference}'`);
   }
   if (tag !== undefined && !isValidTag(tag)) {
-    throw new Error(`Invalid tag '${tag}' in image reference '${reference}'`);
+    throw new WebdaError.CodeError("OCI_ERROR", `Invalid tag '${tag}' in image reference '${reference}'`);
   }
   if (tag === undefined && digest === undefined) {
     tag = "latest";

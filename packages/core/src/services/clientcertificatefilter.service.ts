@@ -1,10 +1,10 @@
+import { SafeRegExp } from "@webda/utils";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import type { RequestFilter } from "../rest/irest.js";
 import type { IWebContext } from "../contexts/icontext.js";
 import { isWithinValidity } from "../contexts/clientcertificate.js";
-import { runWithin } from "../contexts/clock.js";
-import * as WebdaError from "../errors/errors.js";
+import { useLog } from "../loggers/hooks.js";
 
 /** ClientCertificateFilter parameters */
 export class ClientCertificateFilterParameters extends ServiceParameters {
@@ -41,18 +41,33 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
   implements RequestFilter<IWebContext>
 {
   /** Compiled `paths` */
-  protected patterns?: RegExp[];
+  protected patterns?: SafeRegExp[];
 
   /**
-   * Compile `paths`: a change with an invalid expression is refused
+   * Compile `paths`: a change with an invalid or unsupported expression is refused
    * @override
    */
   resolve(): this {
     super.resolve();
     this.parameters.with(({ paths }) => {
-      this.patterns = paths?.map(p => new RegExp(p));
+      this.patterns = paths?.map(p => new SafeRegExp(p, { partial: true }));
     });
     return this;
+  }
+
+  /**
+   * Test a compiled path pattern safely, refusing the request when the pattern step budget is exceeded
+   * @param pattern - compiled safe regular expression
+   * @param path - request path without query string
+   * @returns true when matched, false otherwise
+   */
+  protected matchesPattern(pattern: SafeRegExp, path: string): boolean {
+    try {
+      return pattern.test(path);
+    } catch (err: any) {
+      useLog("WARN", `ClientCertificateFilter path pattern '${pattern.source}' did not match: ${err.message}`);
+      return false;
+    }
   }
 
   /**
@@ -67,15 +82,11 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
     if (!cert?.verified || !isWithinValidity(cert)) {
       return false;
     }
-    const patterns = (this.patterns ??= this.parameters.paths?.map(p => new RegExp(p)));
+    const patterns = (this.patterns ??= this.parameters.paths?.map(p => new SafeRegExp(p, { partial: true })));
     if (!patterns) {
       return true;
     }
     const path = http.getRelativeUri().split("?")[0];
-    return runWithin(
-      100,
-      () => patterns.some(p => p.test(path)),
-      () => new WebdaError.BadRequest("Client certificate path pattern evaluation timed out")
-    );
+    return patterns.some(p => this.matchesPattern(p, path));
   }
 }

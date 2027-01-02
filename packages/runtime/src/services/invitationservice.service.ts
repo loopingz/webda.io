@@ -357,7 +357,8 @@ export class InvitationParameters extends ServiceParameters {
     this.pendingAttribute ??= `${this.attribute}Pending`;
     this.revisionAttribute ??= `${this.pendingAttribute}Revision`;
     if (!this.multiple) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "RUNTIME_ERROR",
         "multiple=false is not supported by the InvitationService: remove it, and leave the other objects in a listener of Invitation.Accepted"
       );
     }
@@ -419,7 +420,8 @@ export class InvitationService<
     this.model = useModel(this.parameters.model);
     const Metadata = useModelMetadata(this.model as any);
     if (typeof this.model.prototype.canInvite !== "function") {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "RUNTIME_ERROR",
         `${this.parameters.model} must implement canInvite(inviter, metadata) to be used with invitations`
       );
     }
@@ -431,7 +433,8 @@ export class InvitationService<
       [revisionAttribute!, "number = 0"]
     ]) {
       if (!hidden.includes(name)) {
-        throw new Error(
+        throw new WebdaError.CodeError(
+          "RUNTIME_ERROR",
           `Attribute '${name}' of ${this.parameters.model} must be hidden from clients. Declare it in the model:\n/** @serverOnly */\n${name}: ${type};`
         );
       }
@@ -444,7 +447,10 @@ export class InvitationService<
     ] as [string, any, string[]][]) {
       const writable = Object.keys(metadata?.Schemas?.Input?.properties ?? {});
       for (const written of attributes.filter(a => writable.includes(a))) {
-        throw new Error(`Attribute '${written}' of ${name} can be set by a client: make it @readOnly or @serverOnly`);
+        throw new WebdaError.CodeError(
+          "RUNTIME_ERROR",
+          `Attribute '${written}' of ${name} can be set by a client: make it @readOnly or @serverOnly`
+        );
       }
     }
     // The save of an object that was read before does not bring back an invitation or a right removed since
@@ -598,7 +604,7 @@ export class InvitationService<
     await super.init();
     await this.parameters.with(async ({ notification }) => {
       if (notification && !(await this.notificationService.hasNotification(notification))) {
-        throw new Error(`Email template should exist`);
+        throw new WebdaError.CodeError("RUNTIME_ERROR", `Email template should exist`);
       }
     });
     return this;
@@ -804,7 +810,10 @@ export class InvitationService<
         continue;
       }
       if (Array.isArray(model[attribute])) {
-        throw new Error(`Attribute '${attribute}' of ${this.parameters.model} must be a map by user uuid`);
+        throw new WebdaError.CodeError(
+          "RUNTIME_ERROR",
+          `Attribute '${attribute}' of ${this.parameters.model} must be a map by user uuid`
+        );
       }
       const accepted = { ...model[attribute] };
       const pendings = { ...model[pendingAttribute] };

@@ -1,4 +1,4 @@
-import { Ident, parseEmailAddress } from "@webda/core";
+import { WebdaError, Ident, parseEmailAddress } from "@webda/core";
 import type { ModelClass } from "@webda/models";
 import { IdentConflict } from "../errors.js";
 
@@ -139,7 +139,7 @@ export async function upgradeIdent(
   const uid = isLegacyIdent(legacy, IdentModel) ? legacy.getLegacyUID() : undefined;
   const parts = uid ? splitLegacyKey(uid) : undefined;
   if (!parts) {
-    throw new Error("Not a v3 ident");
+    throw new WebdaError.CodeError("AUTH_ERROR", "Not a v3 ident");
   }
   const v3: any = legacy;
   const provider = v3.provider ?? v3._type ?? parts.provider;
@@ -215,7 +215,7 @@ export async function* legacyIdents(
     if (ident.getLegacyUID()) {
       yield ident.forUpdate();
     } else if (!ident.providerUid) {
-      throw new Error(`Invalid ident key: ${(ident as any).uuid}`);
+      throw new WebdaError.CodeError("AUTH_ERROR", `Invalid ident key: ${(ident as any).uuid}`);
     }
   }
 }

@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { createHash } from "node:crypto";
 
 /**
@@ -261,7 +262,7 @@ export function toJsonBytes(value: any): Buffer {
 export function parsePlatform(platform: string): Platform {
   const [os, architecture, variant] = platform.split("/");
   if (!os || !architecture) {
-    throw new Error(`Invalid platform '${platform}', expected os/architecture[/variant]`);
+    throw new WebdaError.CodeError("OCI_ERROR", `Invalid platform '${platform}', expected os/architecture[/variant]`);
   }
   return variant ? { os, architecture, variant } : { os, architecture };
 }

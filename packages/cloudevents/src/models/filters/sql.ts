@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { ANTLRErrorListener, ANTLRInputStream, CommonTokenStream, RecognitionException, Recognizer } from "antlr4ts";
 import { AbstractParseTreeVisitor } from "antlr4ts/tree/index.js";
 import { CloudEvent } from "cloudevents";
@@ -72,13 +73,13 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = Object.ass
   // No prototype: a name like `constructor` or `valueOf` is not a function of the dialect
   ABS: (...args: number[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return Math.abs(args[0]);
   },
   LENGTH: (...args: string[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return (args[0] || "").length;
   },
@@ -91,44 +92,44 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = Object.ass
   },
   LOWER: (...args: string[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return (args[0] || "").toLowerCase();
   },
   UPPER: (...args: string[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return (args[0] || "").toUpperCase();
   },
   TRIM: (...args: string[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return (args[0] || "").trim();
   },
   LEFT: (...args: any[]) => {
     if (args.length !== 2) {
-      throw new Error("Wrong arguments count");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Wrong arguments count");
     }
     return (args[0] || "").substr(0, args[1]);
   },
   RIGHT: (...args: any[]) => {
     if (args.length !== 2) {
-      throw new Error("Wrong arguments count");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Wrong arguments count");
     }
     args[0] ??= "";
     return args[0].substr(args[0].length - args[1]);
   },
   SUBSTRING: (...args: any[]) => {
     if (args.length > 3 || args.length < 2) {
-      throw new Error("Wrong arguments count");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Wrong arguments count");
     }
     return (args[0] || "").substring(args[1], args[2]);
   },
   INT: (...args: any[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     switch (typeof args[0]) {
       case "number":
@@ -143,7 +144,7 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = Object.ass
   },
   BOOL: (...args: any[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     if (typeof args[0] === "string") {
       return args[0].toLowerCase() === "true";
@@ -154,7 +155,7 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = Object.ass
   },
   STRING: (...args: any[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     if (typeof args[0] === "boolean") {
       return args[0].toString().toUpperCase();
@@ -163,13 +164,13 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = Object.ass
   },
   IS_BOOL: (...args: any[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return typeof args[0] === "boolean";
   },
   IS_INT: (...args: any[]) => {
     if (args.length > 1) {
-      throw new Error("Too many arguments");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Too many arguments");
     }
     return typeof args[0] === "number";
   }
@@ -208,7 +209,10 @@ function lengthOf(value: any): number {
  */
 function checkNumeric(...values: any[]): void {
   if (values.some(value => lengthOf(value) > MAX_NUMBER_LENGTH)) {
-    throw new Error(`A number is written with at most ${MAX_NUMBER_LENGTH} characters`);
+    throw new WebdaError.CodeError(
+      "CLOUDEVENTS_ERROR",
+      `A number is written with at most ${MAX_NUMBER_LENGTH} characters`
+    );
   }
 }
 
@@ -229,7 +233,10 @@ function callFunction(name: FunctionName, args: any[]): any {
   }
   FilterBudget.charge(size);
   if (PRODUCING_FUNCTIONS.has(name) && size > MAX_STRING_LENGTH) {
-    throw new Error(`${name} produces a string of at most ${MAX_STRING_LENGTH} characters`);
+    throw new WebdaError.CodeError(
+      "CLOUDEVENTS_ERROR",
+      `${name} produces a string of at most ${MAX_STRING_LENGTH} characters`
+    );
   }
   checkNumeric(...args.slice(NUMERIC_FROM[name] ?? args.length));
   return functions[name](...args);
@@ -335,7 +342,7 @@ export class FunctionExpression extends Expression {
   ) {
     super();
     if (!functions[functionName]) {
-      throw new Error(`Unknown function: '${functionName}'`);
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", `Unknown function: '${functionName}'`);
     }
     this.deps.push(...args);
     this.args = args;
@@ -481,7 +488,10 @@ export class LikePattern {
         this.kinds.push(char === "_" ? LIKE_ONE : LIKE_LITERAL);
       }
       if (this.kinds.length > LikePattern.MAX_PATTERN_LENGTH) {
-        throw new Error(`A LIKE pattern holds at most ${LikePattern.MAX_PATTERN_LENGTH} characters`);
+        throw new WebdaError.CodeError(
+          "CLOUDEVENTS_ERROR",
+          `A LIKE pattern holds at most ${LikePattern.MAX_PATTERN_LENGTH} characters`
+        );
       }
     }
   }
@@ -504,7 +514,10 @@ export class LikePattern {
     const length = kinds.length;
     this.steps = 0;
     if (value.length > LikePattern.MAX_VALUE_LENGTH) {
-      throw new Error(`LIKE matches a value of at most ${LikePattern.MAX_VALUE_LENGTH} characters`);
+      throw new WebdaError.CodeError(
+        "CLOUDEVENTS_ERROR",
+        `LIKE matches a value of at most ${LikePattern.MAX_VALUE_LENGTH} characters`
+      );
     }
     const allowed = FilterBudget.remaining();
     let v = 0;
@@ -1090,7 +1103,10 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
   constructor(definition: SqlFilter) {
     super(definition);
     if (typeof definition.sql !== "string" || definition.sql.length > SqlFilterImplementation.MAX_LENGTH) {
-      throw new Error(`A sql filter is a string of at most ${SqlFilterImplementation.MAX_LENGTH} characters`);
+      throw new WebdaError.CodeError(
+        "CLOUDEVENTS_ERROR",
+        `A sql filter is a string of at most ${SqlFilterImplementation.MAX_LENGTH} characters`
+      );
     }
     const throwingListener: ANTLRErrorListener<any> = {
       /**
@@ -1110,7 +1126,10 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
         msg: string,
         _e: RecognitionException | undefined
       ) {
-        throw new Error(`Invalid CESQL syntax at ${line}:${charPositionInLine}: ${msg}`);
+        throw new WebdaError.CodeError(
+          "CLOUDEVENTS_ERROR",
+          `Invalid CESQL syntax at ${line}:${charPositionInLine}: ${msg}`
+        );
       }
     };
     this.lexer = new CESQLParserLexer(new ANTLRInputStream(definition.sql));
@@ -1161,7 +1180,10 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
     tokenStream.fill();
     const tokens = tokenStream.getTokens();
     if (tokens.length > SqlFilterImplementation.MAX_TOKENS) {
-      throw new Error(`A sql filter has at most ${SqlFilterImplementation.MAX_TOKENS} tokens`);
+      throw new WebdaError.CodeError(
+        "CLOUDEVENTS_ERROR",
+        `A sql filter has at most ${SqlFilterImplementation.MAX_TOKENS} tokens`
+      );
     }
     let brackets = 0;
     let unary = 0;
@@ -1173,7 +1195,10 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
       }
       unary = token.type === CESQLParserLexer.NOT || token.type === CESQLParserLexer.MINUS ? unary + 1 : 0;
       if (brackets + unary > SqlFilterImplementation.MAX_DEPTH) {
-        throw new Error(`A sql filter nests at most ${SqlFilterImplementation.MAX_DEPTH} levels`);
+        throw new WebdaError.CodeError(
+          "CLOUDEVENTS_ERROR",
+          `A sql filter nests at most ${SqlFilterImplementation.MAX_DEPTH} levels`
+        );
       }
     }
   }

@@ -1,4 +1,4 @@
-import { Service, ServiceParameters, WebdaError, registerOperation, registerSchema, useApplication } from "@webda/core";
+import { Service, WebdaError, registerOperation, registerSchema, useApplication } from "@webda/core";
 
 /** Observations of the fixture's generator. */
 export const fixtureState = {
@@ -19,15 +19,6 @@ export const ThingModel = { name: "Thing" };
 
 /** Operations of every shape the GraphQL transport must place. */
 export class GraphQLFixtureService extends Service {
-  /**
-   * Load parameters
-   * @param params - raw parameters
-   * @returns parameters
-   */
-  loadParameters(params: any): ServiceParameters {
-    return new ServiceParameters().load(params);
-  }
-
   /**
    * Register the operations like a service of an application: the exclusions of GraphQL name them
    * @returns this

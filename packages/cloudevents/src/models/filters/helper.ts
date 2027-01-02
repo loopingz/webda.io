@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
 import { FilterBudget } from "./budget.js";
@@ -45,7 +46,10 @@ export function serializeFilters(definition: unknown): string {
   return JSON.stringify(definition, (key, value) => {
     size += key.length + (typeof value === "string" ? value.length : 1);
     if (size > MAX_FILTER_SIZE) {
-      throw new Error(`A filter definition holds at most ${MAX_FILTER_SIZE} characters`);
+      throw new WebdaError.CodeError(
+        "CLOUDEVENTS_ERROR",
+        `A filter definition holds at most ${MAX_FILTER_SIZE} characters`
+      );
     }
     return value;
   });
@@ -61,10 +65,10 @@ export function serializeFilters(definition: unknown): string {
  */
 function nested(filters: Filter[], depth: number): FilterImplementation<Filter>[] {
   if (!Array.isArray(filters) || filters.length > MAX_FILTER_COUNT) {
-    throw new Error(`A filter holds a list of at most ${MAX_FILTER_COUNT} filters`);
+    throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", `A filter holds a list of at most ${MAX_FILTER_COUNT} filters`);
   }
   if (depth >= MAX_FILTER_DEPTH) {
-    throw new Error(`Filters nest at most ${MAX_FILTER_DEPTH} levels`);
+    throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", `Filters nest at most ${MAX_FILTER_DEPTH} levels`);
   }
   return filters.map(f => FiltersHelper.get(f, depth + 1));
 }
@@ -150,14 +154,17 @@ export class FiltersHelper {
   static get<T extends Filter>(filter: T, depth: number = 0): FilterImplementation<Filter> {
     const type = filter && typeof filter === "object" ? Object.keys(filter).pop() : undefined;
     if (type === undefined || !Object.prototype.hasOwnProperty.call(FilterImplementations, type)) {
-      throw new Error(`Unsupported filter type '${type}'`);
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", `Unsupported filter type '${type}'`);
     }
     if (building.levels === 0) {
       serializeFilters(filter);
       building.filters = 0;
     }
     if (++building.filters > MAX_FILTER_TOTAL) {
-      throw new Error(`A filter definition holds at most ${MAX_FILTER_TOTAL} filters`);
+      throw new WebdaError.CodeError(
+        "CLOUDEVENTS_ERROR",
+        `A filter definition holds at most ${MAX_FILTER_TOTAL} filters`
+      );
     }
     building.levels++;
     try {

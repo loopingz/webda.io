@@ -89,14 +89,12 @@ export class ConfigurationServiceParameters extends ServiceParameters {
       );
     }
     // After the check above: a default would hide that `sources` was not configured
-    this.sources ??= [];
-    if (this.source) {
-      this.sources.push(this.source);
+    if (!this.sources) {
+      this.sources = this.source ? [this.source] : [];
       delete this.source;
     }
     this.checkInterval =
       params.checkInterval instanceof Duration ? params.checkInterval : new Duration(params.checkInterval ?? "1h");
-    this.retries ??= 5;
     return this;
   }
 }

@@ -18,7 +18,8 @@ vi.mock("./introspection.js", () => ({
   getAppInfo: () => mockAppInfo
 }));
 
-vi.mock("@webda/core", () => ({
+vi.mock("@webda/core", async importOriginal => ({
+  WebdaError: (await importOriginal<typeof import("@webda/core")>()).WebdaError,
   Service: class {
     followers: ((params: any) => void)[] = [];
     values: any;

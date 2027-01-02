@@ -68,13 +68,13 @@ export class AMQPPubSubParameters extends ServiceParameters {
    *
    * @default true
    */
-  confirm?: boolean;
+  confirm?: boolean = true;
   /**
    * Publish persistent messages: the durable queues bound to the exchange keep them through a restart of the broker
    *
    * @default true
    */
-  persistent?: boolean;
+  persistent?: boolean = true;
 
   /**
    * @override
@@ -83,8 +83,6 @@ export class AMQPPubSubParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.confirm ??= true;
-    this.persistent ??= true;
     this.exchange ??= {};
     this.exchange.type ??= "fanout";
     return this;

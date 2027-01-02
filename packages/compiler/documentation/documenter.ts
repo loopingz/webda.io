@@ -1,5 +1,6 @@
 import { tsquery } from "@phenomnomnominal/tsquery";
 import { FileUtils, JSONUtils } from "@webda/utils";
+import { useLog } from "@webda/workout";
 import { existsSync } from "fs";
 import * as path from "path";
 import * as ts from "typescript";
@@ -328,7 +329,7 @@ class MethodDocumentation extends NodeDocumentation<ts.MethodDeclaration | ts.Me
                 comment: ts.getTextOfJSDocComment(t.comment)
               };
             } catch (err) {
-              console.log(err);
+              useLog("INFO", err);
             }
           });
 
@@ -336,7 +337,10 @@ class MethodDocumentation extends NodeDocumentation<ts.MethodDeclaration | ts.Me
         this.returnStringType = checker.typeToString(
           checker.getSignaturesOfType(type, ts.SignatureKind.Call)[0].getReturnType()
         );
-        console.log(checker.typeToString(checker.getSignaturesOfType(type, ts.SignatureKind.Call)[0].getReturnType()));
+        useLog(
+          "INFO",
+          checker.typeToString(checker.getSignaturesOfType(type, ts.SignatureKind.Call)[0].getReturnType())
+        );
       }
     }
 
@@ -395,7 +399,7 @@ class ClassInterfaceDocumentation extends NodeDocumentation<ts.ClassDeclaration 
         this.jsdoc = ts.displayPartsToString(symbol.getDocumentationComment(checker));
         const type = checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration);
         this.stringType = checker.typeToString(type);
-        console.log("CLASS OR INTERFACE", this.stringType);
+        useLog("INFO", "CLASS OR INTERFACE", this.stringType);
       }
     }
   }
@@ -535,13 +539,14 @@ export class Documenter {
 
   /** Print collected documentation to the console and save as JSON */
   print() {
-    console.log(
+    useLog(
+      "INFO",
       util.inspect(
         this.documentation.filter(n => n.filename.endsWith("custom.ts")),
         { depth: 10, colors: true }
       )
     );
     JSONUtils.saveFile(this.documentation, `${__dirname}/doc.json`);
-    console.log("Saved in", `${__dirname}/doc.json`);
+    useLog("INFO", "Saved in", `${__dirname}/doc.json`);
   }
 }

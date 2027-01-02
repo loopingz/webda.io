@@ -3,6 +3,8 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import {
   HttpContext,
   OperationContext,
+  SafeRegExp,
+  SafeRegExpError,
   WebdaError,
   emitCoreEvent,
   listOperationAuthorizers,
@@ -730,13 +732,55 @@ class Fail2BanTest extends WebdaApplicationTest {
   aChangeOfTheRulesApplies() {
     const rule = (path: string) => ({ id: "r", scope: "ip", match: { paths: [path] }, maxAttempts: 1, windowMs: 1000 });
     const service: any = new Fail2BanService("Changed", new Fail2BanServiceParameters().load({ rules: [rule("^/a")] }));
-    const patterns = () => JSON.stringify([...service.rulePaths], (_, v) => (v instanceof RegExp ? v.source : v));
+    const patterns = () => JSON.stringify([...service.rulePaths], (_, v) => (v instanceof SafeRegExp ? v.source : v));
     service.resolve();
     assert.ok(patterns().includes("a"));
     service.getParameters().update({ rules: [rule("^/changed")] }, { rules: true });
     assert.ok(patterns().includes("changed"));
-    // A pattern that is not one refuses the change
-    assert.throws(() => service.getParameters().update({ ignorePaths: ["("] }, { ignorePaths: true }), SyntaxError);
+    // A pattern that is not valid or unsupported refuses the change
+    assert.throws(() => service.getParameters().update({ ignorePaths: ["("] }, { ignorePaths: true }), SafeRegExpError);
     assert.ok(patterns().includes("changed"));
+  }
+
+  @test
+  async safeRegExpHandlesBacktrackingAndBudgetErrors() {
+    const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify() {
+        return { success: false, provider: "mock" };
+      }
+    });
+    const f2b = new Fail2BanService("Fail2Ban", {
+      ignorePaths: ["(a*){600}"],
+      requireCaptchaPaths: ["(a*){600}"],
+      rules: [
+        {
+          id: "redos-rule",
+          scope: "ip",
+          match: { paths: ["^/(a+)+$"], operations: ["^/(a+)+$"], countAllRequests: true },
+          maxAttempts: 1,
+          windowMs: 60_000,
+          banDurationMs: 60_000
+        }
+      ]
+    });
+    f2b.resolve();
+    f2b.setCaptchaService(captcha);
+    // Classical catastrophic backtracking completes in linear time
+    const fastCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/" + "a".repeat(32) + "!"));
+    fastCtx.getHttpContext().setClientIp("203.0.113.88");
+    assert.strictEqual(await f2b.guardOperation(fastCtx, "Op.Fast", {} as any, { probe: false }), true);
+    // Budget exceeded: ignorePaths fails closed (not exempt), requireCaptchaPaths fails closed (CAPTCHA required -> 403)
+    const heavyCtx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "a".repeat(2048)));
+    heavyCtx.getHttpContext().setClientIp("203.0.113.89");
+    await assert.rejects(
+      () => f2b.guardOperation(heavyCtx, "Op.Heavy", {} as any, { probe: false }),
+      WebdaError.Forbidden
+    );
+    // getOperationRules also uses SafeRegExp
+    const rules = f2b.getOperationRules();
+    assert.strictEqual(rules[0].matches("/" + "a".repeat(32) + "!", "^/(a+)+$"), false);
   }
 }

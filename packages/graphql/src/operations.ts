@@ -93,7 +93,8 @@ export function graphqlPlacement(id: string, op: OperationDefinition): GraphQLPl
         ? { kind: "mutation", name: explicit.mutation }
         : undefined;
   if (forced && (forced.kind === "subscription") !== (streaming === "server")) {
-    throw new Error(
+    throw new WebdaError.CodeError(
+      "GRAPHQL_ERROR",
       `Operation ${id}: graphql.${forced.kind} does not match its streaming mode (${streaming}); a server-streaming operation is a subscription, the others a query or a mutation`
     );
   }

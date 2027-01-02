@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { OutboundError, outboundRequest } from "@webda/utils";
@@ -575,7 +576,7 @@ export class ClientRegistry {
     }
     // Only these tell that there is no document: the others refuse this request, or fail
     if (status >= 400 && status !== 404 && status !== 410)
-      throw new Error(`The host of the document answered ${status}`);
+      throw new WebdaError.CodeError("OAUTH_ERROR", `The host of the document answered ${status}`);
     if (status !== 200 || text === undefined) return undefined;
     const doc = JSON.parse(text);
     if (

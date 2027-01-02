@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
 import { FilterBudget } from "./budget.js";
@@ -26,7 +27,7 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
     this.filterProperty = filterProperty;
     const properties = (definition as unknown as Record<string, Record<string, string>>)[filterProperty];
     if (!properties || typeof properties !== "object" || Object.keys(properties).length !== 1) {
-      throw new Error("Filter only accept one property filtering");
+      throw new WebdaError.CodeError("CLOUDEVENTS_ERROR", "Filter only accept one property filtering");
     }
     this.property = Object.keys(properties).pop()!;
   }

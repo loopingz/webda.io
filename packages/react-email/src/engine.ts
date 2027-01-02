@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { getTemplateEngine, registerTemplateEngine } from "@webda/templates";
 import type { CompiledTemplate, TemplateEngine, TemplateRenderOptions } from "@webda/templates";
 import { NoDefaultExportError, importEmail, type EmailComponent } from "./loader.js";
@@ -68,7 +69,10 @@ export class ReactEmailEngine implements TemplateEngine {
    * Not supported: react-email templates are modules
    */
   compile(): CompiledTemplate {
-    throw new Error("react-email templates are modules: render them from a template folder");
+    throw new WebdaError.CodeError(
+      "REACT_EMAIL_ERROR",
+      "react-email templates are modules: render them from a template folder"
+    );
   }
 
   /**

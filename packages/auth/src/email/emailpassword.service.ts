@@ -480,7 +480,10 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   buildLink(path: string, token: string): string {
     const base = this.linkBase();
     if (base === undefined) {
-      throw new Error(`EmailPasswordProvider '${this.getName()}' cannot send a link without the 'baseUrl' parameter`);
+      throw new WebdaError.CodeError(
+        "AUTH_ERROR",
+        `EmailPasswordProvider '${this.getName()}' cannot send a link without the 'baseUrl' parameter`
+      );
     }
     return `${base}${path}?token=${encodeURIComponent(token)}`;
   }
@@ -1479,7 +1482,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       // Checked before anything changes, as the ident above: a recovery that cannot revoke the sessions must not set
       // the password
       if (!useDynamicService<any>("TokenService")) {
-        throw new Error("Password recovery requires the TokenService to revoke sessions");
+        throw new WebdaError.CodeError("AUTH_ERROR", "Password recovery requires the TokenService to revoke sessions");
       }
       const changedAt = user.__credentialChangedAt;
       await (user as any).password.set(password, { network, known: true });

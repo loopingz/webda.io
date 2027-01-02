@@ -13,6 +13,7 @@ import {
   KeyringPinError,
   openEscrowBlob,
   openValue,
+  SealedFormatError,
   sealValue,
   unwrapKeyringKey,
   unwrapKeyringKeyKw,
@@ -615,7 +616,7 @@ export class KeyVault {
   ): Promise<{ escrows: Partial<Record<EscrowKind, EscrowBlob>>; recoveryCode?: string }> {
     const { userId } = this.options;
     if (!request.password && !request.recovery) {
-      throw new Error("At least one escrow is needed: a password or a recovery code");
+      throw new SealedFormatError("At least one escrow is needed: a password or a recovery code");
     }
     const escrows: Partial<Record<EscrowKind, EscrowBlob>> = {};
     if (request.password) {

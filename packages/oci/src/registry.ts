@@ -183,7 +183,8 @@ export class RegistryClient {
       const refused = addresses.find(address => !isOutboundAddressAllowed(address, allowedNetworks));
       if (refused !== undefined || !addresses.length) {
         useLog("DEBUG", `Registry ${this.registry}: host '${host}' resolves to ${refused ?? "no address"}`);
-        throw new Error(
+        throw new WebdaError.CodeError(
+          "OCI_ERROR",
           `Host '${host}' resolves to an address that is not allowed (see allowedRegistryNetworks and allowedRegistryHosts)`
         );
       }

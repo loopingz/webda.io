@@ -301,14 +301,18 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     const { allowedEmailDomains, trustEmailVerification } = params;
     const strings = (v: unknown) => Array.isArray(v) && v.every(d => typeof d === "string");
     if (allowedEmailDomains !== undefined && !strings(allowedEmailDomains)) {
-      throw new Error(`Invalid email policy for provider '${name}': allowedEmailDomains must be a string[]`);
+      throw new WebdaError.CodeError(
+        "AUTH_ERROR",
+        `Invalid email policy for provider '${name}': allowedEmailDomains must be a string[]`
+      );
     }
     if (
       trustEmailVerification !== undefined &&
       typeof trustEmailVerification !== "boolean" &&
       !strings(trustEmailVerification)
     ) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "AUTH_ERROR",
         `Invalid email policy for provider '${name}': trustEmailVerification must be a boolean or string[]`
       );
     }

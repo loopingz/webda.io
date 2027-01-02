@@ -1,4 +1,5 @@
 import {
+  WebdaError,
   AuthenticatedEncryption,
   CryptoService,
   ENCRYPTION_FORMAT_V2,
@@ -109,11 +110,12 @@ const encrypter: StringEncrypter = {
       try {
         return AuthenticatedEncryption.decrypt(getKey(password, salt), input.subarray(SALT_LENGTH).toString("base64"));
       } catch (err) {
-        throw new Error("Wrong password or altered data");
+        throw new WebdaError.CodeError("RUNTIME_ERROR", "Wrong password or altered data");
       }
     }
     if (!allowLegacy) {
-      throw new Error(
+      throw new WebdaError.CodeError(
+        "RUNTIME_ERROR",
         "the value has the legacy format, which is not authenticated: upgrade it with 'webda config encrypt --upgrade' " +
           "or set parameters.configurationEncryption.encrypters.password.allowLegacy"
       );

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  WebdaError,
   type MFA,
   MfaNotEnabled,
   type SmsSender,
@@ -93,7 +94,10 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
     this.parameters.with(({ sender }) => {
       const service = useDynamicService<SmsSender>(sender);
       if (!service) {
-        throw new Error(`${this.getName()} requires an SMS sender service named "${sender}"`);
+        throw new WebdaError.CodeError(
+          "AUTH_ERROR",
+          `${this.getName()} requires an SMS sender service named "${sender}"`
+        );
       }
       this.sender = service;
     });

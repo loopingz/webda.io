@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 import { WebSocket } from "ws";
 import { WS_PROTOCOL, WS_TOKEN_PREFIX } from "../security.js";
 
@@ -73,7 +74,7 @@ export class DebugClient {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     const res = await fetch(`${this.baseUrl}${path}`, { headers });
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+      throw new WebdaError.CodeError("DEBUG_ERROR", `HTTP ${res.status}: ${res.statusText}`);
     }
     return res.json() as Promise<T>;
   }

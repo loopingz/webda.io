@@ -1,4 +1,4 @@
-import { Command, Store, WebdaError, useCore } from "@webda/core";
+import { Command, Store, WebdaError, useCore, useOutput } from "@webda/core";
 import type { ModelClass, RawTable } from "@webda/core";
 import { RelationalStoreSupport, SQLStore, loadRelationalParameters, runTransaction } from "@webda/sql";
 import type {
@@ -306,7 +306,7 @@ export class SQLiteRelationalStore<
       purge
     });
     for (const report of reports) {
-      console.log(`${report.model}: ${report.imported} imported, ${report.skipped} skipped`);
+      useOutput(`${report.model}: ${report.imported} imported, ${report.skipped} skipped`);
     }
     return 0;
   }

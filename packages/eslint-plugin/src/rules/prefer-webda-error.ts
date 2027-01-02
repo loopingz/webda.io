@@ -1,5 +1,5 @@
 import type { Rule } from "eslint";
-import { isTestFile } from "../utils.js";
+import { canUsePackage, isTestFile } from "../utils.js";
 
 /**
  * Rule: prefer-webda-error
@@ -27,7 +27,7 @@ const rule: Rule.RuleModule = {
    */
   create(context) {
     const filename = context.filename;
-    if (isTestFile(filename)) {
+    if (isTestFile(filename) || !canUsePackage(filename, "@webda/core")) {
       return {};
     }
 

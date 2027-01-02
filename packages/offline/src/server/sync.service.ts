@@ -1036,7 +1036,10 @@ export class SyncService extends Service<SyncServiceParameters> {
     if (!model || typeof object.getTombstoneAttributes !== "function") return undefined;
     const declared: unknown = object.getTombstoneAttributes();
     if (!Array.isArray(declared) || !declared.every(name => typeof name === "string")) {
-      throw new Error(`getTombstoneAttributes() of ${model} must return a list of attribute names`);
+      throw new WebdaError.CodeError(
+        "OFFLINE_ERROR",
+        `getTombstoneAttributes() of ${model} must return a list of attribute names`
+      );
     }
     const names = [...new Set<string>([...fields, ...declared])].filter(name => {
       if (isJsonValue(object[name])) return true;

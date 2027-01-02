@@ -1,3 +1,4 @@
+import { WebdaError } from "@webda/core";
 /**
  * The controls of the workflow engine, called by the WorkflowInstance actions
  */
@@ -45,7 +46,7 @@ export function setWorkflowControls(service: WorkflowControls | undefined): void
  */
 export function useWorkflowControls(): WorkflowControls {
   if (!controls) {
-    throw new Error("No WorkflowService is configured");
+    throw new WebdaError.CodeError("WORKFLOW_ERROR", "No WorkflowService is configured");
   }
   return controls;
 }

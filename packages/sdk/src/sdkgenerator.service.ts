@@ -1,4 +1,4 @@
-import { BuildCommand, Command, Service, ServiceParameters, useApplication, useRouter } from "@webda/core";
+import { WebdaError, BuildCommand, Command, Service, ServiceParameters, useApplication, useRouter } from "@webda/core";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { generateClient, type ClientEnvironment, type ClientSources, type ClientTransport } from "./clients.js";
@@ -205,7 +205,7 @@ export class SdkGenerator<T extends SdkGeneratorParameters = SdkGeneratorParamet
     const configured = this.parameters.languages?.[language] ?? {};
     const transport = (options.transport ?? configured.transport ?? "rest") as ClientTransport;
     if (!["rest", "grpc", "graphql"].includes(transport)) {
-      throw new Error(`Unknown transport '${transport}': rest, grpc or graphql`);
+      throw new WebdaError.CodeError("SDK_ERROR", `Unknown transport '${transport}': rest, grpc or graphql`);
     }
     const app = useApplication().getPath();
     const templates = options.templates ?? configured.templates;

@@ -68,7 +68,7 @@ Relations:
 
 | Type                                       | Meaning                                                                                              |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `BelongTo<Parent>`                         | this model belongs to a parent; deleting the parent does not delete it, delete the children yourself |
+| `BelongTo<Parent>`                         | this model belongs to a parent; deleting the parent deletes it (`CASCADE` by default)                |
 | `RelateTo<Other>`                          | a link to another model, no cascade                                                                  |
 | `OneToMany<Child, ThisModel, "attribute">` | the children whose `attribute` points to this model (read side of `BelongTo`/`RelateTo`)             |
 | `ManyToMany<Other>`                        | many-to-many links                                                                                   |

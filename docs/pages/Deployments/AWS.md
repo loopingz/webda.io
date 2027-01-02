@@ -1,7 +1,5 @@
 # AWS deployment
 
-![image](http://webda.io/images/schemas/aws_deploy.png)
-
 ## Deployer
 
 An AWS deployment is a unit of type `Webda/CloudFormationDeployer` in the deployment file (see the

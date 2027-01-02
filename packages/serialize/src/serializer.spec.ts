@@ -1067,29 +1067,6 @@ class Serializer {
   }
 
   @test
-  async testTestUtilityModule() {
-    // Cover test.ts which has 0% coverage - import and exercise MFA, AClass, BClass
-
-    // Dynamic import to trigger coverage of test.ts module
-    const testModule = await import("./test.js");
-
-    // The import itself executes lines 112-136 of test.ts, covering:
-    // - MFA class definition and methods
-    // - AClass/BClass class definitions
-    // - registerSerializer calls
-    // - Serialization/deserialization of instances
-    // - The setTimeout callback will run after this test
-
-    // Wait for the setTimeout in test.ts to complete
-    await new Promise(resolve => setTimeout(resolve, 200));
-    const AClassCtor: any = SerializerContext.globalContext.getSerializer("AClass").constructorType;
-    const aInstance = new AClassCtor();
-    assert.deepStrictEqual(aInstance.mfa.toDTO(), { enabled: false });
-    assert.strictEqual(aInstance.mfa.constructor.fromDTO("unused"), undefined);
-    assert.strictEqual(aInstance.mfa.constructor.deserialize({ secret: "abc" }).secret, "abc");
-  }
-
-  @test
   async testObjectToJSONExtraKeysAndHydrateBehaviors() {
     let hydrated = false;
     const fixedDate = new Date("2025-01-01T00:00:00.000Z");

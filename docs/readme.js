@@ -9,7 +9,9 @@ function updateReadme(content, package, isRoot = false) {
   // A private package (the repository root) is not on npm: no npm badge
   let template = package.private ? header.replace(/^\[!\[npm\].*\n/m, "") : header;
   if (isRoot) {
-    template = template.replace(/^# \{\{name\}\} module/m, "# Webda.io");
+    template = template
+      .replace(/^# \{\{name\}\} module/m, "# Webda.io")
+      .replace(/^This module is part of Webda Application Framework that /m, "Webda Application Framework ");
   }
   const newHeader = template.replace(/{{name}}/g, package.name).replace(/{{description}}/g, package.description);
   const newFooter = footer.replace(/{{name}}/g, package.name);

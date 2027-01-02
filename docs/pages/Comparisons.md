@@ -25,7 +25,7 @@ can decide when Webda is the right fit — and when another tool serves you bett
 | **Ecosystem & Community Size** | Small, focused monorepo | Very large | Medium | Very large | Growing | Very large | Massive |
 | **Raw HTTP Req/s Overhead** | Moderate (full operation/security pipeline) | Moderate (Express/Fastify adapter) | Moderate-High | Very High (minimal overhead) | Very High (Rust runtime) | High | High (JVM throughput) |
 | **Cold Boot Time** | Medium (improved with `BootCache` precomputation) | Medium | Fast | Very Fast (sub-10ms on edge) | Very Fast (Rust) | Fast | Slow (fast with GraalVM AOT) |
-| **License** | LGPL-3.0-only | MIT | MIT | MIT | MPL-2.0 (runtime) | MIT | Apache-2.0 |
+| **License** | MIT | MIT | MIT | MIT | MPL-2.0 (runtime) | MIT | Apache-2.0 |
 
 ---
 
@@ -89,7 +89,7 @@ databases, Pub/Sub, and cron jobs automatically.
 - **Where Webda wins**:
   - **Pure Node.js / TypeScript & open deployment**: Webda requires no proprietary Rust runtime or platform lock-in. It
     deploys anywhere standard Node.js 24/26 runs — bare metal, Docker/OCI, Kubernetes, AWS Lambda, Azure, or GCP — using
-    standard npm packages under the LGPL-3.0.
+    standard npm packages under the MIT license.
   - **Model-level authorization, multi-store, & MCP/GraphQL/gRPC**: Webda focuses on domain modeling, fine-grained
     row/field security, end-to-end sealed fields, and multi-protocol exposure.
 - **Where Encore.ts wins**:

@@ -115,6 +115,21 @@ webda -d production knative delete --yes
 | `template` / `output`              | object \| string | —                   | Deep-merged overrides, file the manifest is written to                                             |
 | `config` / `context` / `timeout`   |                  | kubeconfig          | Cluster access, as the other services                                                              |
 
+The other parameters of `Webda/KnativeDeployer`:
+
+<!-- webda-parameters: kubernetes Webda/KnativeDeployer only=annotations,cloudRunReadinessProbe,labels,readyTimeout,serviceAccountName,timeoutSeconds -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `annotations` | object | `{}` | Annotations of the revision template, added to the autoscaling ones |
+| `cloudRunReadinessProbe` | boolean | `false` | Also emit a `readinessProbe` on `healthPath` for Cloud Run, next to the startup probe |
+| `labels` | object | `{}` | Labels of the revision template |
+| `readyTimeout` | number | `300` | Seconds `deploy` waits for the Service to be Ready |
+| `serviceAccountName` | string | — | Service account of the pods |
+| `timeoutSeconds` | number | `300` | Seconds a request can take before the revision times it out |
+
+<!-- /webda-parameters -->
+
 Only `deploy` asks the `containerDeployer` unit for the image: `knative manifest` reads `image` and fails without it,
 so set both when you want to review the manifest before deploying.
 
@@ -187,6 +202,23 @@ from a Job, and `installCrds: true` at init (needs the rights on `customresource
 Roles, ClusterRole and bindings the stores, the operators and the cluster service need. The rights to install the
 definitions go to another account (`--installServiceAccount`).
 
+The parameters that `Webda/KubernetesStore` has as [every store](../core/Stores.md):
+
+<!-- webda-parameters: kubernetes Webda/KubernetesStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 `KubernetesClusterService` elects the leaders of the application on `coordination.k8s.io` Leases, in its `namespace`: one
 named `leaseName` for the application, and one named `<leaseName>-<name>` per named lease (`<leaseName>-cron` for the
 replicas running the crons, `<leaseName>-migration-<store>` for a `MigrationStore` that starts by itself). A replica takes
@@ -222,6 +254,23 @@ listed count in its [limits](../core/Stores.md#work-done-for-a-client-query), wh
 the pages a request reads of one query list once. The query is refused with a `400` when its list goes past what is
 left of `maxItems`, or takes longer than
 `maxTime`: a list cannot be continued from where it stopped. Filter on a label field to shorten it.
+
+The parameters of `Webda/KubernetesClusterService`:
+
+<!-- webda-parameters: kubernetes Webda/KubernetesClusterService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `config` | string \| object | — | Kubernetes configuration, the pod's service account or the local kubeconfig when unset |
+| `context` | string | — | Kubernetes context to use |
+| `instanceId` | string | — | Identity of this instance, unique per process: defaults to `<HOSTNAME or hostname()>-<pid>-<random>` |
+| `leaseDuration` | number | `15000` | Milliseconds a lease is valid without renewal |
+| `leaseName` | string | `"leader"` | Name of the lease of the application, and prefix of its named leases (`<leaseName>-<name>`) |
+| `namespace` | string | — | Namespace of the Leases, defaults to `POD_NAMESPACE`, else the namespace of the pod's service account, else `default` |
+| `renewInterval` | number | `5000` | Milliseconds between two attempts to acquire or renew the lease, lower than `leaseDuration` |
+| `timeout` | number | — | Milliseconds before a request to the Kubernetes API is aborted, no timeout when unset |
+
+<!-- /webda-parameters -->
 
 ### KubernetesOperator (reconcile models)
 

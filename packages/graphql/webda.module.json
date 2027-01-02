@@ -143,8 +143,8 @@
             "type": "array"
           },
           "nameTransfomer": {
-            "default": "camelCase",
-            "description": "Transform the name of the model to be used in the URL",
+            "default": "PascalCase",
+            "description": "Case of the names of the models in the fields of the schema",
             "enum": [
               "none",
               "camelCase",
@@ -155,7 +155,6 @@
               "UPPERCASE",
               "lowercase"
             ],
-            "see": "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go",
             "type": "string"
           },
           "operationNaming": {

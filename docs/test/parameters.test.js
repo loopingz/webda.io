@@ -10,6 +10,7 @@ const {
   fillParameters,
   typeOf,
   describe,
+  tablesOf,
   namesOf,
   listParameters,
   checkCoverage,
@@ -139,54 +140,96 @@ test("a document names what it writes as code, not the words of its prose", () =
   assert.equal(namesOf("No code here").size, 0);
 });
 
+test("the tables that a document asks for are listed with their rows", () => {
+  assert.deepEqual(
+    tablesOf(
+      "<!-- webda-parameters: demo Demo/Service -->\n<!-- /webda-parameters -->\n\n" +
+        "<!-- webda-parameters: demo Demo/Deployer only=a,b except=c -->\nold\n<!-- /webda-parameters -->\n"
+    ),
+    [{ service: "demo Demo/Service" }, { service: "demo Demo/Deployer", only: ["a", "b"], except: ["c"] }]
+  );
+  assert.deepEqual(tablesOf("No table"), []);
+});
+
 /**
- * Write a repository with two packages, one page and a list of the parameters left out, and run a function on it
+ * Write a repository with packages, pages and a list of the parameters left out, and run a function on it
  * @param {Record<string, Record<string, string>>} allowed - the parameters left out on purpose
  * @param {(root: string, allowedFile: string) => void} run - what to do with the repository
  */
 function withRepository(allowed, run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "webda-coverage-"));
   const service = (...names) => ({ Schema: { properties: Object.fromEntries(names.map(name => [name, {}])) } });
+  const write = (file, content) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), content);
+  };
+  const table = (target, options = "") =>
+    `<!-- webda-parameters: ${target}${options} -->\n<!-- /webda-parameters -->\n`;
   try {
-    for (const name of ["demo", "other", "plain"]) fs.mkdirSync(path.join(root, "packages", name), { recursive: true });
-    fs.mkdirSync(path.join(root, "docs", "pages", "Modules", "demo"), { recursive: true });
-    fs.writeFileSync(
-      path.join(root, "packages", "demo", "webda.module.json"),
+    write(
+      "packages/demo/webda.module.json",
       JSON.stringify({
-        moddas: { "Demo/Service": service("type", "openapi", "url", "secret", "hidden") },
+        moddas: { "Demo/Service": service("type", "openapi", "url", "secret", "hidden", "retries") },
         deployers: { "Demo/Deployer": service("region") },
         beans: { "Demo/Bean": {} }
       })
     );
-    fs.writeFileSync(path.join(root, "packages", "demo", "README.md"), "# Demo\n\nSet `url`.\n");
-    // Without a README: only the pages document it
-    fs.writeFileSync(
-      path.join(root, "packages", "other", "webda.module.json"),
-      JSON.stringify({ moddas: { "Other/Service": service("url", "region") } })
-    );
-    // Not a module
-    fs.writeFileSync(path.join(root, "packages", "plain", "README.md"), "# Plain\n\n`hidden`\n");
-    fs.writeFileSync(path.join(root, "docs", "pages", "Guide.md"), "Deploy in a `region`.\n");
+    // Names the service and a parameter, and asks for the table of the deployer
+    write("packages/demo/README.md", `# Demo\n\n\`Demo/Service\`: set \`url\`.\n\n${table("demo Demo/Deployer")}`);
+    // A page of the package
+    write("docs/pages/Modules/demo/Guide.md", "`Service` takes `retries`.\n");
+    // Names the parameter, not the service
+    write("docs/pages/Modules/demo/Other.md", "Keep `hidden`.\n");
     // Written from the README of the package: not a page of its own
-    fs.writeFileSync(path.join(root, "docs", "pages", "Modules", "demo", "README.md"), "`secret`\n");
-    const allowedFile = path.join(root, "docs", "parameters-undocumented.json");
-    fs.writeFileSync(allowedFile, JSON.stringify(allowed));
-    run(root, allowedFile);
+    write("docs/pages/Modules/demo/README.md", "`Service` `secret`\n");
+    // Without a README: a page of the site is not one of the package, its table is
+    write(
+      "packages/other/webda.module.json",
+      JSON.stringify({ moddas: { "Other/Service": service("url", "region", "port") } })
+    );
+    write(
+      "docs/pages/Guide.md",
+      `\`Service\` in a \`region\` with \`url\`.\n\n${table("other Other/Service", " only=port")}`
+    );
+    // The services of core are described in the pages of the site
+    write(
+      "packages/core/webda.module.json",
+      JSON.stringify({
+        moddas: { "Webda/HttpServer": service("port", "bind", "legacy"), "Webda/Router": service("port") }
+      })
+    );
+    write(
+      "docs/pages/Server.md",
+      `\`HttpServer\` listens on \`port\`.\n\n${table("core Webda/Router", " except=port")}`
+    );
+    write("docs/pages/Modules/Modules.md", "`HttpServer` has `bind`.\n");
+    // Not in a migration guide, nor in the page of another package
+    write("docs/pages/Migration/Migration.md", "`HttpServer` had `legacy`, `Router` a `port`.\n");
+    write("docs/pages/Modules/other/Other.md", "`HttpServer` had `legacy`.\n");
+    // Not a module
+    write("packages/plain/README.md", "# Plain\n\n`Service` `hidden`\n");
+    write("docs/parameters-undocumented.json", JSON.stringify(allowed));
+    run(root, path.join(root, "docs", "parameters-undocumented.json"));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
-test("a parameter is named in the README of its package or in a page", () => {
+test("a parameter is named in a table of its service, or with its service in a document of its package", () => {
   withRepository({}, root => {
-    const pages = [namesOf(fs.readFileSync(path.join(root, "docs", "pages", "Guide.md"), "utf8"))];
-    assert.deepEqual(listParameters(path.join(root, "packages"), pages), [
+    assert.deepEqual(listParameters(root), [
+      { service: "core Webda/HttpServer", name: "bind", named: true },
+      { service: "core Webda/HttpServer", name: "legacy", named: false },
+      { service: "core Webda/HttpServer", name: "port", named: true },
+      // The page that names `port` does not name the service, and its table leaves the parameter out
+      { service: "core Webda/Router", name: "port", named: false },
       { service: "demo Demo/Deployer", name: "region", named: true },
       { service: "demo Demo/Service", name: "hidden", named: false },
+      { service: "demo Demo/Service", name: "retries", named: true },
       { service: "demo Demo/Service", name: "secret", named: false },
       { service: "demo Demo/Service", name: "url", named: true },
-      { service: "other Other/Service", name: "region", named: true },
-      // The README of another package does not document it
+      { service: "other Other/Service", name: "port", named: true },
+      { service: "other Other/Service", name: "region", named: false },
       { service: "other Other/Service", name: "url", named: false }
     ]);
   });
@@ -228,15 +271,21 @@ test("the check of the coverage fails on a parameter that is not documented and 
     assert.equal(coverage(root, allowedFile), 1);
     assert.match(
       errors[0],
-      /^Parameters named in no document:\ndemo Demo\/Service: hidden\ndemo Demo\/Service: secret\nother Other\/Service: url$/
+      /^Parameters that the documentation of their service does not name:\ncore Webda\/HttpServer: legacy\ncore Webda\/Router: port\ndemo Demo\/Service: hidden\ndemo Demo\/Service: secret\nother Other\/Service: region\nother Other\/Service: url$/
     );
-    assert.match(errors[1], /or add it to docs\/parameters-undocumented\.json when it is left out on purpose/);
+    assert.match(
+      errors[1],
+      /^Add a `webda-parameters` table of the service, or name the parameter and the service as code/
+    );
+    assert.match(errors[1], /add it to docs\/parameters-undocumented\.json when it is left out on purpose$/);
     assert.equal(errors.length, 2);
   });
   errors.length = 0;
   const listed = {
+    "core Webda/HttpServer": { legacy: "internal" },
+    "core Webda/Router": { port: "internal" },
     "demo Demo/Service": { hidden: "internal", secret: "internal", url: "internal" },
-    "other Other/Service": { url: "internal" }
+    "other Other/Service": { region: "internal", url: "internal" }
   };
   withRepository(listed, (root, allowedFile) => {
     assert.equal(coverage(root, allowedFile), 1);
@@ -251,7 +300,7 @@ test("the check of the coverage fails on a parameter that is not documented and 
   withRepository(listed, (root, allowedFile) => {
     assert.equal(coverage(root, allowedFile), 0);
     assert.deepEqual(logs, [
-      "6 parameters of services, each named in a document or listed in docs/parameters-undocumented.json"
+      "12 parameters of services, each in the documentation of its service or listed in docs/parameters-undocumented.json"
     ]);
   });
 });
@@ -261,7 +310,7 @@ test("every parameter of the repository is documented, or listed with the reason
     encoding: "utf8"
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /^\d+ parameters of services, each named in a document or listed in/);
+  assert.match(run.stdout, /^\d+ parameters of services, each in the documentation of its service or listed in/);
   const allowed = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "parameters-undocumented.json"), "utf8"));
   for (const [service, names] of Object.entries(allowed)) {
     for (const [name, reason] of Object.entries(names)) {

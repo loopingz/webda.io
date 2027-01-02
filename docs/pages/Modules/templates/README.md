@@ -8,6 +8,21 @@ sidebar_label: "@webda/templates"
 Template engine registry and rendering helpers for Webda. Ships a `mustache` engine; other engines register
 themselves with `registerTemplateEngine(name, engine)`.
 
+## Parameters
+
+The parameters of `Webda/TemplateService`:
+
+<!-- webda-parameters: templates Webda/TemplateService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `cache` | boolean | `true` | Cache compiled templates, always disabled in debug mode |
+| `engine` | string | `"mustache"` | Engine winning when several handle the same extension |
+| `engines` | object | `{}` | Engine options, keyed by engine name, passed to the engine `configure` |
+| `folders` | string[] | `["./templates"]` | Folders to look templates into, in priority order |
+
+<!-- /webda-parameters -->
+
 ## Multi-part files
 
 An engine defining `parts(path, options?): Promise<string[]>` is multi-part: one file provides several parts (for example `html`, `subject` and `text`). The renderer lists them with `parts()` and calls `load(path, { part })` for each one, with no `partials`.

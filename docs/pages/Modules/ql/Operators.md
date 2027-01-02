@@ -170,7 +170,9 @@ code IN [200, 201, 204]
 flag IN [TRUE, FALSE]
 ```
 
-```typescript fragment
+```typescript
+import * as WebdaQL from "@webda/ql";
+
 const v = new WebdaQL.QueryValidator("status IN ['published', 'archived']");
 console.log(v.eval({ status: "published" })); // true
 console.log(v.eval({ status: "draft" })); // false
@@ -185,7 +187,9 @@ tags CONTAINS 'typescript'
 categories CONTAINS 'webda'
 ```
 
-```typescript fragment
+```typescript
+import * as WebdaQL from "@webda/ql";
+
 const v = new WebdaQL.QueryValidator("tags CONTAINS 'typescript'");
 console.log(v.eval({ tags: ["typescript", "webda"] })); // true
 console.log(v.eval({ tags: ["javascript"] })); // false
@@ -202,7 +206,9 @@ deletedAt IS NULL
 author.email IS NOT NULL
 ```
 
-```typescript fragment
+```typescript
+import * as WebdaQL from "@webda/ql";
+
 const v = new WebdaQL.QueryValidator("deletedAt IS NULL");
 console.log(v.eval({})); // true
 console.log(v.eval({ deletedAt: null })); // true
@@ -241,7 +247,9 @@ Limit the maximum number of results returned.
 status = 'published' LIMIT 20
 ```
 
-```typescript fragment
+```typescript
+import * as WebdaQL from "@webda/ql";
+
 const validator = new WebdaQL.QueryValidator("status = 'published' LIMIT 20");
 const query = validator.getQuery();
 console.log(query.limit); // 20

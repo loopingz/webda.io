@@ -87,12 +87,18 @@ export class OrderService extends Service {
 
 `@Route` registers a service method as an HTTP endpoint:
 
-```typescript fragment
+```typescript
 import { Service, Route, WebContext } from "@webda/core";
 import { Bean } from "@webda/core";
 
 @Bean
 export class StatusService extends Service {
+  protected counters = new Map<string, number>();
+
+  async resetAllData(): Promise<void> {
+    this.counters.clear();
+  }
+
   @Route("/status", ["GET"])
   async getStatus(context: WebContext): Promise<void> {
     context.write({ status: "ok", uptime: process.uptime() });
@@ -212,9 +218,14 @@ Services (other than `@Bean`) must be declared in config:
 
 Use the `log(level, ...args)` method of `Service`:
 
-```typescript fragment
+```typescript
+import { Bean, Service } from "@webda/core";
+
 @Bean
 export class MyService extends Service {
+  /** The work itself */
+  async run(): Promise<void> {}
+
   async doWork(): Promise<void> {
     this.log("INFO", "Starting work", { key: "value" });
     try {

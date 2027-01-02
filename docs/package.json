@@ -18,6 +18,7 @@
     "test": "node --test test/*.test.js",
     "check:analytics": "node ./check-analytics.js",
     "check:snippets": "node ./check-snippets.js",
+    "check:commands": "node ./check-commands.js",
     "update:parameters": "node ./parameters.js",
     "check:modules": "node ./parameters.js --check && node ./parameters.js --coverage && node ./readme.js --check && node ./typedocs.js --check"
   },

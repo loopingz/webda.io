@@ -63,6 +63,36 @@ pnpm add @webda/oidc
 | `Webda/OIDCVerifier` | `audience`, `trustedIssuers` (`issuer`, `namespace`, `session`, `userSpace`, `claims` (required for the applications, `{}` accepts every subject), `principal`, `groups`, `audiences`, `algorithms`, `jwksUri`, `maxTokenAge`), `clockTolerance` (30), `maxTokenAge` (3600), `jwksCacheTtl` (600), `maxResponseSize` (1 MiB) |
 | `Webda/OIDCClient` | `source` (`self`, `file`, `gcp-metadata`, `github-actions`), `tokenFile`, `refreshMargin` (60) |
 
+All the parameters of `Webda/OIDCVerifier`:
+
+<!-- webda-parameters: oidc Webda/OIDCVerifier -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `audience` | string | required | Default expected audience, usually this application public URL |
+| `clockTolerance` | number | `30` | Clock skew in seconds |
+| `jwksCacheTtl` | number | `600` | Discovery and JWKS cache in seconds |
+| `maxResponseSize` | number | `1048576` | Largest discovery or JWKS document accepted, in bytes |
+| `maxTokenAge` | number | `3600` | Max token lifetime accepted (exp - iat) in seconds |
+| `requestTimeout` | number | `5000` | Timeout of the discovery and JWKS requests in milliseconds |
+| `trustedIssuers` | object[] | `[]` | Issuers whose tokens are accepted |
+
+<!-- /webda-parameters -->
+
+All the parameters of `Webda/OIDCClient`:
+
+<!-- webda-parameters: oidc Webda/OIDCClient -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `issuerService` | string | `"OIDCIssuer"` | For "self": name of the OIDCIssuer service |
+| `refreshMargin` | number | `60` | Refresh margin in seconds before the token expiration |
+| `requestTimeout` | number | `5000` | Timeout of the token requests in milliseconds |
+| `source` | "self" \| "file" \| "gcp-metadata" \| "github-actions" | `"self"` | Token source |
+| `tokenFile` | string | — | For "file": path of the projected token |
+
+<!-- /webda-parameters -->
+
 ## Usage
 
 ```typescript

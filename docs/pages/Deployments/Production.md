@@ -101,10 +101,28 @@ share. Nothing of it is repeated here: go through both pages.
       See [Probes](../Modules/core/Lifecycle.md#probes).
 - [ ] `healthDetails` stays `false` unless the path cannot be reached from outside: it adds the names of the failed
       services to an answer that needs no authentication.
-- [ ] The orchestrator stops the process with `SIGTERM` and waits longer than `shutdownGracePeriod` (10 s): the
-      server first refuses the new connections and answers 503 on `healthPath`, waits that long for the requests in
-      progress, then closes their connections and stops the services. On Kubernetes, keep it below
-      `terminationGracePeriodSeconds` (30 s). See [Knative](./Knative.md) for the same rule with a revision timeout.
+- [ ] The orchestrator stops the process with `SIGTERM`, and gives it the time of the whole stop before it kills it.
+      The stop is three waits in a row, each with its limit:
+
+      1. The server refuses the new connections, answers 503 on `healthPath` and waits for the requests in progress
+         for `shutdownGracePeriod` (10 s), then closes their connections (1 s more at most). At the same time the
+         consumers of the queues stop their receives and wait for the messages being processed, for the
+         `stopTimeout` application parameter at most (30 s). See
+         [Stop of a consumer](../Modules/core/Queues.md#stop-of-a-consumer).
+      2. The services stop, each within `stopTimeout`: the `CronService` waits that long for the cron runs in
+         progress. A service that gives its own work a longer time has that time and 5 s more: a `WorkflowService`
+         has its own `stopTimeout` (30 s) for its running attempts, 35 s in all, and a cluster service the time
+         to release its leases (see [Cluster](../Modules/core/Cluster.md)).
+      3. The stores stop, each within `stopTimeout`.
+
+      A stop lasts the time of the work in progress, a few seconds most of the time. At worst, with the defaults, it
+      lasts 71 s for a process that only serves HTTP (11 + 30 + 30), 90 s for one that consumes a queue
+      (30 + 30 + 30), and 5 s more with a `WorkflowService`. On Kubernetes `terminationGracePeriodSeconds` is 30 s
+      by default: set it above that worst case (`100` with the defaults), or lower `stopTimeout`, in `parameters`
+      and on the `WorkflowService`, and `shutdownGracePeriod` until the three waits fit in the time the platform
+      gives. A process killed before the end is cut in the middle of a wait: the requests or the messages in
+      progress are lost (a message is delivered again after its visibility timeout), and the stores are not
+      stopped. See [Knative](./Knative.md) for the same rule with a revision timeout.
 
 ## Logs and metrics
 

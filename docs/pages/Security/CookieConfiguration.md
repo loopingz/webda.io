@@ -229,4 +229,19 @@ You can redefine the SessionManager service. And then set your parameters.
 }
 ```
 
+The parameters of `Webda/CookieSessionManager`:
+
+<!-- webda-parameters: core Webda/CookieSessionManager -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `connectionCheckInterval` | string \| number | `60` | Longest time between two checks of the session of a connection that stays open (WebSocket, streamed response, gRPC stream): seconds, at least 1, or a duration such as "5m". The operations it starts check it too |
+| `connectionGrace` | string \| number | `300` | For how long an open connection is kept while its session cannot be checked (a store does not answer): seconds, or a duration such as "5m" |
+| `cookie` | object | — | Cookie configuration for session |
+| `jwt` | object | — | Options for issue JWT token |
+| `maxLifetime` | string \| number | — | Longest life of an authenticated session whatever its activity, counted from the login: seconds, or a duration such as "30d" |
+| `renewAfter` | string \| number | — | Age from which a response renews the cookie of a session that did not change: seconds, or a duration such as "1h". 0 renews it with each response |
+
+<!-- /webda-parameters -->
+
 You can find the options here: [Cookie library](https://www.npmjs.com/package/cookie)

@@ -18,6 +18,27 @@ if you want to process them in parallel or serial
 - SQLite
 - Valkey
 
+## MemoryQueue
+
+`Webda/MemoryQueue` is a FIFO queue kept in the memory of the process: another process does not see its messages.
+Its parameters:
+
+<!-- webda-parameters: core Webda/MemoryQueue -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `deadLetterQueue` | string | — | Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted |
+| `expire` | number | `30` | Number of seconds before droping message |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxDeliveries` | number | `0` | Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `timeout` | number | — | Number of seconds to wait for receiving new message |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
+
 ## Worker parameters
 
 Every queue service takes these parameters, with the ones of its own that its module page lists:

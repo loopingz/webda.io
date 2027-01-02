@@ -126,13 +126,18 @@ context.getSession().login(user.getUUID(), identUuid);
 
 `@SessionCache()` computes the result of a method once for a session:
 
-```typescript fragment
+```typescript
 import { Service, SessionCache } from "@webda/core";
 
 class Billing extends Service {
   @SessionCache({ ttl: 600_000 })
   async plan(): Promise<{ name: string; seats: number }> {
     return this.fetchPlanOfCurrentUser();
+  }
+
+  /** The slow call that the cache saves */
+  async fetchPlanOfCurrentUser(): Promise<{ name: string; seats: number }> {
+    return { name: "team", seats: 10 };
   }
 }
 ```

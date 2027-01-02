@@ -21,9 +21,13 @@
  * Whatever the word, an import from `@webda/*` must name a package, a file that Node can load and exports that exist.
  *
  * A block in another language is not compiled, so TypeScript must not hide in one: a block without a language that
- * holds code, and a block without a language or in JavaScript (`js`, `javascript`, `jsx`, `mjs`, `cjs`) that holds
- * TypeScript syntax or imports a `@webda/*` package, are reported. Give them `ts` and a mode; a block that is not
- * code takes the language of what it shows (`text`, `bash`, ...).
+ * holds code (a declaration, a call, an `await`, a statement such as `if` or `return`, the methods of a class
+ * written without it), and a block without a language or in JavaScript (`js`, `javascript`, `jsx`, `mjs`, `cjs`)
+ * that holds TypeScript syntax or imports a `@webda/*` package, are reported. Give them `ts` and a mode; a block
+ * that is not code takes the language of what it shows (`text`, `bash`, ...).
+ *
+ * The language of a block is the first word of its info string, up to what a highlighter reads as an option:
+ * `ts{1,3}` and `ts:title` are `ts`, and are compiled.
  *
  * The names of the services (`useService("MyService")`) are the ones of the application of the sample, generated in
  * its `.webda/module.d.ts`: check-snippets.ambient.d.ts accepts any of them.
@@ -156,7 +160,10 @@ function extractBlocks(content) {
     }
     const open = line.match(/^(\s*)(`{3,}|~{3,})\s*([^\s`]*)\s*(.*)$/);
     if (open) {
-      current = { indent: open[1], fence: open[2], lang: open[3].toLowerCase(), meta: open[4], line: i + 2, lines: [] };
+      // `ts{1,3}`: the language ends where the options of the highlighter start
+      const [, lang, options] = open[3].match(/^([\w+#.-]*)(.*)$/);
+      const meta = `${options} ${open[4]}`.trim();
+      current = { indent: open[1], fence: open[2], lang: lang.toLowerCase(), meta, line: i + 2, lines: [] };
     }
   }
   return blocks;
@@ -236,10 +243,54 @@ function isTypeScriptSyntax(ts, node) {
 }
 
 /**
+ * Tell if a statement is code, where a text that happens to parse (`status: ok`, `GET /posts`, the `status = 'open'`
+ * of a query or of a configuration file) is not: it declares something, it controls the flow, or it calls, creates
+ * or awaits.
+ *
+ * @param ts - the TypeScript module
+ * @param statement - a statement of a parsed block
+ * @returns true for code
+ */
+function isCodeStatement(ts, statement) {
+  if (ts.isLabeledStatement(statement)) return isCodeStatement(ts, statement.statement);
+  if (ts.isBlock(statement)) return statement.statements.some(inner => isCodeStatement(ts, inner));
+  if (!ts.isExpressionStatement(statement)) return !ts.isEmptyStatement(statement);
+  let code = false;
+  const visit = node => {
+    code ||=
+      ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node) || ts.isArrowFunction(node);
+    if (!code) ts.forEachChild(node, visit);
+  };
+  visit(statement.expression);
+  return code;
+}
+
+/**
+ * Parse a block that does not parse on its own as the members of a class: `@Action() async publish() {}`.
+ *
+ * @param ts - the TypeScript module
+ * @param code - the code of the block
+ * @returns the class, or undefined when the block is not made of methods
+ */
+function parseAsMembers(ts, code) {
+  const parsed = ts.createSourceFile("block.ts", `class __Members {\n${code}\n}`, ts.ScriptTarget.ES2022, true);
+  const [wrapper] = parsed.statements;
+  // More than one statement: the block closes the class it is compiled in
+  if (parsed.parseDiagnostics.length || parsed.statements.length !== 1) return undefined;
+  // A property alone is what `key: value` parses to: only a method, an accessor or a constructor is code
+  const methods = wrapper.members.some(
+    member =>
+      (ts.isMethodDeclaration(member) || ts.isAccessor(member) || ts.isConstructorDeclaration(member)) && member.body
+  );
+  return methods ? wrapper : undefined;
+}
+
+/**
  * Tell why a block that is not compiled should be: it has no language and holds code, or it has no language or the
  * one of JavaScript and holds TypeScript syntax or an import of a `@webda/*` package.
  *
- * A block that does not parse is not code (a command, an output, a tree of files) and is left alone.
+ * A block that parses neither on its own nor as the members of a class is not code (a command, an output, a tree
+ * of files) and is left alone.
  *
  * @param ts - the TypeScript module
  * @param block - a block, as returned by extractBlocks
@@ -250,8 +301,10 @@ function uncheckedProblem(ts, block) {
   const fence = block.lang ? `a \`${block.lang}\` block` : "a block without a language";
   const advice = "use `ts`, with `fragment` or `no-check` when it cannot compile on its own";
   if (WEBDA_IMPORT.test(block.code)) return `${fence} imports a @webda/* package: ${advice}`;
-  const parsed = ts.createSourceFile("block.ts", block.code, ts.ScriptTarget.ES2022, true);
-  if (parsed.parseDiagnostics.length) return undefined;
+  const whole = ts.createSourceFile("block.ts", block.code, ts.ScriptTarget.ES2022, true);
+  const members = whole.parseDiagnostics.length ? parseAsMembers(ts, block.code) : undefined;
+  const parsed = members || whole;
+  if (whole.parseDiagnostics.length && !members) return undefined;
   let typed = false;
   const visit = node => {
     typed ||= isTypeScriptSyntax(ts, node);
@@ -259,16 +312,8 @@ function uncheckedProblem(ts, block) {
   };
   visit(parsed);
   if (typed) return `${fence} holds TypeScript: ${advice}`;
-  const declares = parsed.statements.some(
-    statement =>
-      ts.isClassDeclaration(statement) ||
-      ts.isFunctionDeclaration(statement) ||
-      ts.isVariableStatement(statement) ||
-      ts.isImportDeclaration(statement) ||
-      ts.isExportDeclaration(statement) ||
-      ts.isExportAssignment(statement)
-  );
-  if (!block.lang && declares) return `${fence} holds code: give it a language (\`ts\` to have it checked)`;
+  const code = members || whole.statements.some(statement => isCodeStatement(ts, statement));
+  if (!block.lang && code) return `${fence} holds code: give it a language (\`ts\` to have it checked)`;
   return undefined;
 }
 

@@ -68,6 +68,23 @@ A file holds the `@webda/serialize` envelope of the instance, not a plain object
 types (dates, sets, binaries...) needed to load it back. Read and write the files through the model API
 (`Post.ref(uuid).get()`), not by hand.
 
+The parameters that `Webda/FileStore` has as [every store](../../docs/pages/Modules/core/Stores.md):
+
+<!-- webda-parameters: fs Webda/FileStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 ### FileBinary parameters
 
 | Parameter | Type   | Default    | Required | Description                                                                                                                                                                                                                                                                   |
@@ -79,6 +96,21 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 A challenge (`attachChallenge`) stores nothing for the hash it announces: the folder of a content is created by the
 upload, once the token is checked and the bytes match the announced hash. Content uploaded for an object that was
 deleted meanwhile is removed when no other object uses it.
+
+The other parameters of `Webda/FileBinary`:
+
+<!-- webda-parameters: fs Webda/FileBinary only=contentStorage,maxBinaries,maxFileSize,maxUploadSize,prefix,urlExpiry -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `contentStorage` | object | — | Content storage |
+| `maxBinaries` | number | `100` | Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not declare its own with `@maxItems` |
+| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge must then announce a `size` within it |
+| `prefix` | string | `""` | Prefix |
+| `urlExpiry` | number | `30` | Lifetime in seconds of the signed URLs |
+
+<!-- /webda-parameters -->
 
 ### FileQueue parameters
 

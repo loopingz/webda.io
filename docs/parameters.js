@@ -9,21 +9,32 @@
  * The first word is the folder of the package under `packages`, the second the type of the service, the deployer or
  * the bean in its `webda.module.json`. What is between the comments is replaced by a table with the name, the type,
  * the default and the description of each parameter, as the build wrote them from the source: a table never names a
- * parameter that the service does not have, nor a default that is not the one of the code.
+ * parameter that the service does not have. The default is the one of the `@default` tag of the JSDoc of the
+ * parameter: nothing compares it with the value that the code gives, so a tag that is wrong gives a table that is
+ * wrong. Fix the tag, build, and write the tables again.
  *
  * `only=a,b` keeps these parameters, `except=a,b` leaves these out (the ones a page describes at length elsewhere):
  *
  *     <!-- webda-parameters: mailer Webda/Mailer except=sender,templates -->
  *
- * `--coverage` checks that no parameter is left out of the documentation: every parameter of every service of the
- * `webda.module.json` files is named, in a code span or in a block of code (a configuration sample, a generated
- * table), in the README of its package or in a page of `docs/pages`. The ones left out on purpose are listed, by package and service and each with its reason, in
+ * `--coverage` checks that no parameter is left out of the documentation of its service. Every parameter of every
+ * service of the `webda.module.json` files is either:
+ *
+ * - a row of a generated table of that service, in any document;
+ * - or named, in a code span or in a block of code (a configuration sample, a table written by hand), in a document
+ *   of its package that also names the service (`Webda/Mailer` or `Mailer`) as code. The documents of a package are
+ *   its README and the pages of `docs/pages/Modules/<package folder>`. The services of `core` are described across
+ *   the site: any page counts for them, apart from the pages of the other packages and the migration guides,
+ *   which name the parameters of every service.
+ *
+ * A parameter that the page of another service names is not documented: `url` of one service says nothing of the
+ * `url` of another. The ones left out on purpose are listed, by package and service and each with its reason, in
  * `parameters-undocumented.json`; an entry of that file that is documented, or that names a parameter that does not
  * exist any more, fails the check too, so the list only shrinks.
  *
  * Usage: node parameters.js [--check | --coverage] [file ...] (defaults to the package READMEs and the pages of ./pages)
  *   --check     write nothing, fail when a table is not the generated one
- *   --coverage  write nothing, fail when a parameter of a service is named in no document
+ *   --coverage  write nothing, fail when a parameter of a service is not in the documentation of that service
  */
 const fs = require("fs");
 const path = require("path");
@@ -125,13 +136,34 @@ function schemaOf(packagesDir, packageName, type) {
  */
 function fillParameters(content, packagesDir) {
   return content.replace(MARKER, (_match, open, packageName, type, options, _former, close) => {
-    const filter = {};
-    for (const option of options.trim().split(/\s+/).filter(Boolean)) {
-      const [key, value] = option.split("=");
-      filter[key] = value.split(",");
-    }
-    return `${open}\n\n${parametersTable(schemaOf(packagesDir, packageName, type), filter)}\n\n${close}`;
+    return `${open}\n\n${parametersTable(schemaOf(packagesDir, packageName, type), filterOf(options))}\n\n${close}`;
   });
+}
+
+/**
+ * Read the options of the comment that asks for a table.
+ *
+ * @param {string} options - `only=a,b`, `except=a,b`, or nothing
+ * @returns {{only?: string[], except?: string[]}} the parameters to keep or to leave out
+ */
+function filterOf(options) {
+  const filter = {};
+  for (const option of options.trim().split(/\s+/).filter(Boolean)) {
+    const [key, value] = option.split("=");
+    filter[key] = value.split(",");
+  }
+  return filter;
+}
+
+/**
+ * List the tables that a document asks for.
+ *
+ * @param {string} content - the Markdown source
+ * @returns {{service: string, only?: string[], except?: string[]}[]} one entry per table, the service as
+ *   `<package folder> <Service type>`
+ */
+function tablesOf(content) {
+  return [...content.matchAll(MARKER)].map(match => ({ service: `${match[2]} ${match[3]}`, ...filterOf(match[4]) }));
 }
 
 /**
@@ -169,32 +201,55 @@ function namesOf(content) {
   return new Set(code.flatMap(text => text.match(/[\w$]+/g) || []));
 }
 
+/** Package whose services are described in the pages of the whole site, not only in its own */
+const SITE_WIDE = "core";
+
 /**
- * List the parameters of the services of the packages, with whether a document names them.
+ * List the parameters of the services of the packages, with whether the documentation of their service names them:
+ * a generated table of the service, or a document of its package that names the service and the parameter as code.
  *
- * @param {string} packagesDir - the `packages` folder
- * @param {Set<string>[]} pages - the names of each page of the documentation, see namesOf
+ * @param {string} root - the repository
  * @returns {{service: string, name: string, named: boolean}[]} one entry per parameter, the service as
  *   `<package folder> <Service type>`
  */
-function listParameters(packagesDir, pages) {
+function listParameters(root) {
+  const packagesDir = path.join(root, "packages");
+  const pagesDir = path.join(root, "docs", "pages");
+  const tables = [];
+  /** @type {Record<string, Set<string>[]>} the names of the documents of each package, "" for the other pages */
+  const byPackage = {};
+  for (const file of documents(root)) {
+    const content = fs.readFileSync(file, "utf8");
+    tables.push(...tablesOf(content));
+    const [first, second, ...rest] = path
+      .relative(file.startsWith(pagesDir) ? pagesDir : packagesDir, file)
+      .split(path.sep);
+    let owner = first;
+    if (file.startsWith(pagesDir)) {
+      // A page of a package is in its folder of Modules; a migration guide is the page of no service
+      if (first === "Migration") continue;
+      owner = first === "Modules" && rest.length ? second : "";
+    }
+    (byPackage[owner] ??= []).push(namesOf(content));
+  }
   const parameters = [];
   for (const packageName of fs.readdirSync(packagesDir).sort()) {
     const file = path.join(packagesDir, packageName, "webda.module.json");
     if (!fs.existsSync(file)) continue;
     const module = JSON.parse(fs.readFileSync(file, "utf8"));
-    const readme = path.join(packagesDir, packageName, "README.md");
-    const documents = [...(fs.existsSync(readme) ? [namesOf(fs.readFileSync(readme, "utf8"))] : []), ...pages];
+    const own = [...(byPackage[packageName] || []), ...(packageName === SITE_WIDE ? byPackage[""] || [] : [])];
     const services = { ...module.beans, ...module.deployers, ...module.moddas };
     for (const type of Object.keys(services).sort()) {
+      const service = `${packageName} ${type}`;
+      const about = own.filter(names => names.has(type.split("/").pop()));
+      const rows = tables.filter(table => table.service === service);
       const properties = (services[type].Schema && services[type].Schema.properties) || {};
       for (const name of Object.keys(properties).sort()) {
         if (COMMON.has(name)) continue;
-        parameters.push({
-          service: `${packageName} ${type}`,
-          name,
-          named: documents.some(names => names.has(name))
-        });
+        const inTable = rows.some(
+          table => (!table.only || table.only.includes(name)) && !(table.except && table.except.includes(name))
+        );
+        parameters.push({ service, name, named: inTable || about.some(names => names.has(name)) });
       }
     }
   }
@@ -222,25 +277,22 @@ function checkCoverage(parameters, allowed) {
 }
 
 /**
- * Check that every parameter of every service is named in a document, or listed as left out on purpose.
+ * Check that every parameter of every service is in the documentation of its service, or listed as left out on
+ * purpose.
  *
  * @param {string} root - the repository
  * @param {string} allowedFile - the JSON file of the parameters left out on purpose
  * @returns {number} the exit code
  */
 function coverage(root, allowedFile) {
-  const packagesDir = path.join(root, "packages");
-  const pages = documents(root)
-    .filter(file => !file.startsWith(packagesDir + path.sep))
-    .map(file => namesOf(fs.readFileSync(file, "utf8")));
-  const parameters = listParameters(packagesDir, pages);
+  const parameters = listParameters(root);
   const { missing, stale } = checkCoverage(parameters, JSON.parse(fs.readFileSync(allowedFile, "utf8")));
   const list = path.relative(root, allowedFile);
   if (missing.length) {
-    console.error(`Parameters named in no document:\n${missing.join("\n")}`);
+    console.error(`Parameters that the documentation of their service does not name:\n${missing.join("\n")}`);
     console.error(
-      "Name each one in the README of its package or in a page, with a `webda-parameters` table for instance, " +
-        `or add it to ${list} when it is left out on purpose`
+      "Add a `webda-parameters` table of the service, or name the parameter and the service as code in the README " +
+        `of the package or in one of its pages; add it to ${list} when it is left out on purpose`
     );
   }
   if (stale.length) {
@@ -248,7 +300,9 @@ function coverage(root, allowedFile) {
     console.error("Remove them from the list");
   }
   if (missing.length || stale.length) return 1;
-  console.log(`${parameters.length} parameters of services, each named in a document or listed in ${list}`);
+  console.log(
+    `${parameters.length} parameters of services, each in the documentation of its service or listed in ${list}`
+  );
   return 0;
 }
 
@@ -294,6 +348,7 @@ module.exports = {
   fillParameters,
   typeOf,
   describe,
+  tablesOf,
   namesOf,
   listParameters,
   checkCoverage,

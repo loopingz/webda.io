@@ -49,6 +49,20 @@ and the operations that answer it fail when `operationOutputValidation` is on.
 | `urlExpiry`      | `30`       | Lifetime, in seconds, of the presigned URLs.                                                                                                                                                                                                                                                           |
 | `pendingTimeout` | `86400`    | S3Binary only: seconds before a pending upload is swept.                                                                                                                                                                                                                                               |
 
+The parameters of `Webda/Binary`, that every binary service has:
+
+<!-- webda-parameters: core Webda/Binary -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `maxBinaries` | number | `100` | Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not declare its own with `@maxItems` |
+| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge must then announce a `size` within it |
+| `models` | object | `{"*":["*"]}` | Define the map of models * indicates all models |
+| `urlExpiry` | number | `30` | Lifetime in seconds of the signed URLs |
+
+<!-- /webda-parameters -->
+
 ### Number of binaries in a collection
 
 A `Binaries` attribute holds a limited number of items. Declare it on the attribute of the model with `@maxItems`; an

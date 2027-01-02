@@ -307,8 +307,8 @@ when the service stops, with their secrets [redacted](../core/Logging.md#redacti
 | `endpoint` | string | — | Custom endpoint (localstack, minio, ...) |
 | `forcePathStyle` | boolean | `false` | Use path style url (required by localstack/minio) |
 | `maxBinaries` | number | `100` | Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not declare its own with `@maxItems` |
-| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) Get the max file size in bytes |
-| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload: the challenge must then announce a `size` within it Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`) |
+| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge must then announce a `size` within it |
 | `models` | object | `{"*":["*"]}` | Define the map of models * indicates all models |
 | `pendingTimeout` | number | `86400` | Seconds a direct upload stays pending before its marker (and its data, when unused) is swept |
 | `prefix` | string | `""` | Prefix |

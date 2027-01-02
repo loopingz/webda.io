@@ -141,8 +141,8 @@
           },
           "maxFileSize": {
             "default": "10 MB",
-            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\nGet the max file size in bytes",
-            "returns": "the result number",
+            "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)",
+            "returns": "the limit in bytes",
             "type": [
               "string",
               "number"
@@ -150,7 +150,7 @@
           },
           "maxUploadSize": {
             "default": "100 MB",
-            "description": "Maximum size accepted for a direct-to-bucket upload: the challenge must then announce a `size` within it\nMaximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `\"2 GB\"`)",
+            "description": "Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `\"2 GB\"`): the challenge\nmust then announce a `size` within it",
             "returns": "the limit in bytes, `\"100 MB\"` unless configured; undefined when code removed it",
             "type": [
               "string",
@@ -1727,7 +1727,7 @@
           },
           "requestLimit": {
             "default": "10M",
-            "description": "Will not try to parse request bigger than this (bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)\nGet the request size limit in bytes",
+            "description": "Will not try to parse request bigger than this (bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\n\nThis parameter can be overriden by a direct call to\ngetHttpContext().getRawBody(xxx)",
             "returns": "the limit in bytes, or undefined",
             "type": [
               "string",

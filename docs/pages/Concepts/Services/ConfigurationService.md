@@ -64,6 +64,20 @@ the configuration run with the new one. The configuration is then not the applie
 `Core.updateConfiguration()` resolves with `{ refused }`, the names of the services that refused the change, for the
 code that applies a configuration itself.
 
+The parameters of `Webda/ConfigurationService`:
+
+<!-- webda-parameters: core Webda/ConfigurationService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `checkInterval` | number \| string | `"1h"` | Check configuration every \{checkInterval\} seconds |
+| `default` | any | `{"parameters":{},"services":{}}` | Default configuration to use |
+| `retries` | number | `5` | Number of times a configuration that a service refused is applied again before the next check: after 1 second, then twice the former delay each time, the check interval at most |
+| `source` | string | — | Format sourceServiceName:sourceId or sourceId if source is this service |
+| `sources` | string[] | — | List of sources to load and merge ( in order ) Format sourceServiceName:sourceId or sourceId if source is this service |
+
+<!-- /webda-parameters -->
+
 ## Existing Configuration Provider
 
 - `FileConfiguration` loads configuration from a file. The application does not start while the file is missing, since
@@ -75,6 +89,21 @@ code that applies a configuration itself.
 The parameters of `Webda/FileConfiguration`:
 
 <!-- webda-parameters: core Webda/FileConfiguration -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `checkInterval` | number \| string | `"1h"` | Check configuration every \{checkInterval\} seconds |
+| `default` | any | `{"parameters":{},"services":{}}` | Default configuration to use |
+| `retries` | number | `5` | Number of times a configuration that a service refused is applied again before the next check: after 1 second, then twice the former delay each time, the check interval at most |
+| `source` | string | — | Format sourceServiceName:sourceId or sourceId if source is this service |
+| `sources` | string[] | — | List of sources to load and merge ( in order ) Format sourceServiceName:sourceId or sourceId if source is this service |
+
+<!-- /webda-parameters -->
+
+The parameters of `Webda/KubernetesConfigurationService`, which reads a ConfigMap or a Secret mounted in the pod
+(see [KubernetesConfiguration](../../Modules/kubernetes/KubernetesConfiguration.md)):
+
+<!-- webda-parameters: core Webda/KubernetesConfigurationService -->
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |

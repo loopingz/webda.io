@@ -115,6 +115,24 @@ Two kinds of pages still count documents:
 - a token issued by a version paging by offset (a number, after `n`, `v` or `t`) is read as before, as a number of
   documents to skip. The page it returns has a token of the new form.
 
+The other parameters of `Webda/GoogleCloudFireStore`, `collections` and the ones of [every store](../../docs/pages/Modules/core/Stores.md):
+
+<!-- webda-parameters: gcp Webda/GoogleCloudFireStore only=collections,aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `collections` | object | `{}` | Collections |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 ### Storage emulator
 
 The GCS client authenticates every request, even on a custom `endpoint`. With an emulator such as
@@ -136,6 +154,25 @@ emulator is reached (`invalid_grant`). Set `unauthenticated` to send the request
 The credentials, when there are some, are still used to sign URLs. Without credentials, set `projectId`: it cannot
 be detected. Never enable `unauthenticated` against Google Cloud Storage. In your own code, pass
 `authClient: new UnauthenticatedGoogleAuth()` to a `GCSFinder` or to a GCS client to get the same behavior.
+
+The other parameters of `Webda/GoogleCloudStorage`:
+
+<!-- webda-parameters: gcp Webda/GoogleCloudStorage only=allowedEndpoints,contentStorage,credentialProfiles,credentials,keyFilename,maxBinaries,maxFileSize,maxUploadSize,prefix,urlExpiry -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowedEndpoints` | string[] | — | Allowlist of endpoints selectable through `?endpoint=` in content URLs. URL-selected endpoints are rejected unless matched against this list. |
+| `contentStorage` | object | — | Content storage |
+| `credentialProfiles` | object | — | Named credentials selectable through `?credential=<name>` in content URLs. |
+| `credentials` | object | — | Default service account credentials, otherwise application default credentials are used. |
+| `keyFilename` | string | — | Path to the default service account key file. |
+| `maxBinaries` | number | `100` | Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not declare its own with `@maxItems` |
+| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge must then announce a `size` within it |
+| `prefix` | string | `""` | Prefix |
+| `urlExpiry` | number | `30` | Lifetime in seconds of the signed URLs |
+
+<!-- /webda-parameters -->
 
 ## Pub/Sub queue
 
@@ -160,6 +197,19 @@ gcloud pubsub subscriptions create my-app-tasks-sub --topic=my-app-tasks \
 | `mode`         | string | `"consumer"` | No       | `consumer` for `consume()`, `receiver` to call `receiveMessage()` yourself, one message at a time |
 | `timeout`      | number | —            | No       | In `receiver` mode, milliseconds before `receiveMessage()` answers without a message         |
 | `maxConsumers` | number | `10`         | No       | Messages processed at once by `consume()`                                                    |
+
+The parameters that `Webda/GoogleCloudQueue` has as [every queue](../../docs/pages/Concepts/Services/Queues.md#worker-parameters):
+
+<!-- webda-parameters: gcp Webda/GoogleCloudQueue only=idleDelayer,maxIdleDelay,workerDelayer,workerParallelism -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
 
 An error of the subscription (it was deleted, the credentials are refused) is logged as an `ERROR` and closes it.
 The promise returned by `consume()` is rejected with it: call `consume()` again to open the subscription again. In

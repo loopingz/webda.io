@@ -11,11 +11,17 @@ Webda routes derive from two sources: the `@Route` decorator on service methods,
 
 Register a service method as an HTTP endpoint:
 
-```typescript fragment
+```typescript
 import { Service, Route, WebContext, Bean } from "@webda/core";
 
 @Bean
 export class StatusService extends Service {
+  protected cache = new Map<string, unknown>();
+
+  async clearCache(): Promise<void> {
+    this.cache.clear();
+  }
+
   @Route("/status", ["GET"])
   async getStatus(ctx: WebContext): Promise<void> {
     ctx.write({ status: "ok", uptime: process.uptime() });
@@ -152,6 +158,19 @@ async createPost(ctx: WebContext): Promise<void> { /* ... */ }
 | `csrfOrigins` | string \| string[] | — | Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket with the credentials a browser adds by itself (session cookie, client certificate) |
 | `overrideWarning` | boolean | — | Display a WARNING if a route is overriden |
 | `website` | string \| string[] | — | Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header |
+
+<!-- /webda-parameters -->
+
+`Webda/OperationsTransport`, the parameters that every transport of the operations has:
+
+<!-- webda-parameters: core Webda/OperationsTransport -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `cli` | object | — | CLI requirements advertised in the operations listing; update behavior remains a client setting |
+| `operations` | string[] | `["*"]` | List of operations to include/exclude Supports wildcards and negation: ["*", "!User.Delete"] |
+| `streamKeepAliveInterval` | number | `20000` | Keep-alive interval of a streamed response, in ms |
+| `url` | string | `"/operations"` | Route prefix |
 
 <!-- /webda-parameters -->
 

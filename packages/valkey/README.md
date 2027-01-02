@@ -62,6 +62,23 @@ The client connects again by itself when the server goes away; the errors of the
 | `table`      | string | the service name | No       | Key of the hash that holds the objects                                    |
 | `maxRetries` | number | `10`             | No       | Times a write runs again when another writer changed the object meanwhile |
 
+The parameters that `Webda/ValkeyStore` has as [every store](../../docs/pages/Modules/core/Stores.md):
+
+<!-- webda-parameters: valkey Webda/ValkeyStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 The objects of every model of the store are the fields of one [hash](https://valkey.io/topics/hashes/): the key of an object is the field, its JSON the value, in the format of `MemoryStore` and `FileStore`. The parameters of every store (`models`, `strict`, the slow query log) apply.
 
 - **By key** (`get`, `exists`, `create`, `patch`, `delete`, increments, collections): the store reads and writes the fields of the objects involved, in one or two commands.
@@ -96,7 +113,19 @@ The server keeps the data as its [persistence](https://valkey.io/topics/persiste
 
 The messages are entries of a [stream](https://valkey.io/topics/streams-intro/). A message goes to one worker of the group, and is removed from the stream once the worker has processed it. A worker that stops before that leaves the message pending: after `visibilityTimeout` another worker takes it. So a message is delivered **at least once**, and a slow worker can see its message processed twice: set `visibilityTimeout` above the longest processing time, and make the processing safe to repeat. A message that always fails is delivered forever unless `maxDeliveries` is set: see [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
 
-`size()` counts the messages waiting and the ones being processed. The parameters of [every queue](../../docs/pages/Concepts/Services/Queues.md#worker-parameters) (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`) apply.
+`size()` counts the messages waiting and the ones being processed. The parameters of [every queue](../../docs/pages/Concepts/Services/Queues.md#worker-parameters) apply:
+
+<!-- webda-parameters: valkey Webda/ValkeyQueue only=idleDelayer,maxConsumers,maxIdleDelay,workerDelayer,workerParallelism -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
 
 ## ValkeyPubSub
 

@@ -68,7 +68,7 @@ export class Post extends Model {
 ## Emitting events from a model
 
 ```typescript fragment
-// In an @Operation method or service
+// In a method of the model
 export class Post extends Model {
   [WEBDA_PRIMARY_KEY] = ["slug"] as const;
   [WEBDA_EVENTS]: ModelEvents<this> & PostEvents<this>;
@@ -167,7 +167,7 @@ await editable.save(); // nothing changed: nothing is written
 - An attribute behind a getter and a setter is written as its `toJSON()` form when the getter gives another value
   than the one the model keeps, and a change below what the getter gives is a change of the whole attribute. An
   accessor that keeps its value elsewhere (the `data` of a `BinaryModel`) follows its own changes.
-- An action (`@Operation`, `@Action`) of a model runs on the editable model: `this.save()` writes what the action
+- An action (`@Action`) of a model runs on the editable model: `this.save()` writes what the action
   changed. A [Behavior](../../Concepts/Models/Behaviors.md) changes the editable form of its model, and its change is
   part of the same patch.
 - The generated `PATCH` writes the attributes of its input. The generated `PUT` and the GraphQL update replace the
@@ -294,6 +294,6 @@ pnpm test
 ## See also
 
 - [Defining Models](./Defining-Models.md) — model base classes and field declarations
-- [Actions](./Actions.md) — `@Operation` decorator
+- [Actions](./Actions.md) — `@Action` decorator
 - [Core Events](../core/Events.md) — core events and repository events
 - [@webda/core Services](../core/Services.md) — services that listen to model events

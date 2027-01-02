@@ -53,6 +53,7 @@ import {
 import type { ModelGraph } from "@webda/compiler";
 import * as WebdaQL from "@webda/ql";
 import { EventIterator, MergedIterator } from "@webda/runtime";
+import type { TransformCaseType } from "@webda/utils";
 import {
   type ExecutionResult,
   FieldNode,
@@ -391,6 +392,11 @@ export class GraphQLParameters extends DomainServiceParameters {
    * @default {}
    */
   limits: GraphQLLimits;
+  /**
+   * Case of the names of the models in the fields of the schema
+   * @default "PascalCase"
+   */
+  declare nameTransfomer?: TransformCaseType;
 
   /**
    * Load parameters with defaults

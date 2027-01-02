@@ -9,11 +9,16 @@ With several replicas, every instance runs every timer. Work that must run once 
 
 ## whenLeader
 
-```typescript fragment
-import { whenLeader } from "@webda/core";
+```typescript
+import { Service, whenLeader } from "@webda/core";
 
 export class MyService extends Service {
   protected timer?: NodeJS.Timeout;
+
+  /** The work that one instance only must do */
+  async poll(): Promise<void> {
+    this.log("INFO", "Polling");
+  }
 
   async init(): Promise<this> {
     await super.init();
@@ -72,10 +77,12 @@ Every instance that has the cluster service competes for the lease of the applic
 
 A named lease has its own election, limited to the instances that run the work:
 
-```typescript fragment
-import { useCluster, whenLeader } from "@webda/core";
+```typescript
+import { Service, useCluster, whenLeader } from "@webda/core";
 
 export class ReportService extends Service {
+  protected timer?: NodeJS.Timeout;
+
   async init(): Promise<this> {
     await super.init();
     whenLeader(
@@ -86,9 +93,21 @@ export class ReportService extends Service {
     return this;
   }
 
+  startReports(): void {
+    this.timer = setInterval(() => this.publish(), 60000);
+  }
+
+  stopReports(): void {
+    clearInterval(this.timer);
+  }
+
   async publish() {
     if (!useCluster().isLeader("reports")) return;
     await this.write();
+  }
+
+  async write(): Promise<void> {
+    this.log("INFO", "Report written");
   }
 
   // The leases this service takes: the export of the Kubernetes rights reads them

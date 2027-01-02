@@ -64,7 +64,7 @@ its next delivery, which one of them only can do, and the message is locked whil
 
 ## Stop of a consumer
 
-Cancelling a consumer (`consumer.cancel()`, or SIGINT and SIGTERM for `webda worker`) stops its receives, then waits
+Cancelling a consumer (`consumer.cancel()`, or SIGINT and SIGTERM for a command that consumes a queue, `webda async worker` for instance) stops its receives, then waits
 for the messages being processed: their callbacks end and the messages are deleted before the services are stopped.
 The wait lasts the `stopTimeout` application parameter at most (30 seconds by default, `0` for no limit): after it
 an `ERROR` is logged and the shutdown goes on. The message of a callback that was cut is delivered again once its
@@ -85,8 +85,11 @@ visibility timeout ends.
   cancelable processes: `cancel()` only unsubscribes, at once. The `stop()` of their service waits for the callbacks
   in progress, for `stopTimeout` at most, so they end before the stores are stopped.
 - A pub/sub does not deliver again the message of a callback that was cut.
-- Give the process more than `stopTimeout` to stop (`terminationGracePeriodSeconds` on Kubernetes), or a long
-  callback is killed before the wait ends.
+- The services, then the stores, stop after this wait, each within `stopTimeout` too: a process that consumes a
+  queue can take three times `stopTimeout` to stop, 90 seconds by default. Give it that time
+  (`terminationGracePeriodSeconds` on Kubernetes, 30 seconds by default) or lower `stopTimeout`, or a long
+  callback is killed before the wait ends. See
+  [Health and graceful stop](../../Deployments/Production.md#health-and-graceful-stop).
 
 ## Queues of a broker
 

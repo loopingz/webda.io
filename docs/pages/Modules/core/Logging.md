@@ -41,11 +41,16 @@ logger.log("INFO", "Started");
 
 `Service` has a `log(level, ...args)` method that prefixes the message with the service name:
 
-```typescript fragment
+```typescript
 import { Service, Bean } from "@webda/core";
 
 @Bean
 export class PublisherService extends Service {
+  /** Send the post to the platform */
+  async doPublish(slug: string, platform: string): Promise<void> {
+    await fetch(`https://${platform}.example.com/posts/${slug}`, { method: "PUT" });
+  }
+
   async init(): Promise<this> {
     await super.init();
     this.log("INFO", "Publisher initialized");

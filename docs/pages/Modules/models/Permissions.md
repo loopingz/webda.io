@@ -527,7 +527,7 @@ pnpm vitest run src/permissions.spec.ts
 ## See also
 
 - [Defining Models](./Defining-Models.md) — model base classes
-- [Actions](./Actions.md) — `@Operation` and action names
+- [Actions](./Actions.md) — `@Action` and action names
 - [Lifecycle](./Lifecycle.md) — when `canAct` is called in the request flow
 - [Behaviors](../../Concepts/Models/Behaviors.md) — dotted action names
 - [@webda/core Context](../core/Context.md) — context API (user ID, session)

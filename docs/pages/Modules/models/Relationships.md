@@ -310,6 +310,18 @@ It reads every object of the mapped models and keeps their items in memory until
 whose item cannot be computed (a link without a key, for example) is logged and left out, the others are listed.
 Disable the service with `{ "type": "Webda/Mapper", "enabled": false }`.
 
+The parameters of `Webda/Mapper`:
+
+<!-- webda-parameters: core Webda/Mapper -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `attempts` | number | `3` | Attempts to write an item of a list that changes at the same time |
+| `enabled` | boolean | `true` | Keep the `ModelsMapped` attributes up to date |
+| `readBack` | boolean | `true` | Read an object again once its lists are written, and write them again when another instance of the application changed it meanwhile. `false` saves that read for each write that changes a link or a copied attribute: only when a single instance of the application writes the mapped objects |
+
+<!-- /webda-parameters -->
+
 `@CascadeDelete` on the attribute deletes the mapped models with their owner.
 
 ## Delete policies
@@ -387,6 +399,18 @@ cycles terminate. A cascade deeper than `maxDepth` fails.
   }
 }
 ```
+
+The parameters of `Webda/RelationIntegrity`:
+
+<!-- webda-parameters: core Webda/RelationIntegrity -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `concurrency` | number | `10` | Concurrent dependent deletions or updates per level |
+| `enabled` | boolean | `true` | Apply the delete policies of the relations |
+| `maxDepth` | number | `16` | Max cascade depth before aborting |
+
+<!-- /webda-parameters -->
 
 Limits:
 
